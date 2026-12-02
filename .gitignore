@@ -10,3 +10,4 @@ dist/
 !docs/assets/demos/*.mp4
 !docs/assets/demos/*.webm
 .worktrees/
+.ws/
