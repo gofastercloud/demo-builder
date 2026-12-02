@@ -169,3 +169,140 @@ def test_all_scripts_parse_cleanly() -> None:
         src = script.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(script))
         assert isinstance(tree, ast.Module)
+
+
+def test_artwork_assets_exist_and_have_valid_headers() -> None:
+    logo = ROOT / "assets" / "logo.png"
+    banner = ROOT / "assets" / "banner.jpg"
+    assert logo.is_file(), "Expected assets/logo.png to exist"
+    assert banner.is_file(), "Expected assets/banner.jpg to exist"
+
+    logo_bytes = logo.read_bytes()
+    banner_bytes = banner.read_bytes()
+    assert len(logo_bytes) > 1024, "Expected non-trivial assets/logo.png"
+    assert len(banner_bytes) > 1024, "Expected non-trivial assets/banner.jpg"
+    assert logo_bytes.startswith(b"\x89PNG\r\n\x1a\n"), "assets/logo.png must be a valid PNG"
+    assert banner_bytes.startswith(b"\xff\xd8\xff"), "assets/banner.jpg must be a valid JPEG"
+
+
+def test_root_plugin_json_valid_for_antigravity_and_codex() -> None:
+    manifest_path = ROOT / "plugin.json"
+    assert manifest_path.is_file(), "Expected root plugin.json to exist"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert manifest["name"] == "demo-builder"
+    assert isinstance(manifest["displayName"], str) and manifest["displayName"].strip()
+    assert isinstance(manifest["version"], str) and re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"])
+    assert isinstance(manifest["description"], str) and len(manifest["description"]) >= 20
+    assert manifest["logo"] == "assets/logo.png"
+    assert (ROOT / manifest["logo"]).is_file()
+
+    author = manifest["author"]
+    assert isinstance(author, (str, dict))
+    if isinstance(author, dict):
+        assert isinstance(author.get("name"), str) and author["name"].strip()
+
+    assert isinstance(manifest["homepage"], str) and manifest["homepage"].startswith("https://")
+    repo = manifest["repository"]
+    if isinstance(repo, dict):
+        assert isinstance(repo.get("url"), str) and repo["url"].startswith("https://")
+    else:
+        assert isinstance(repo, str) and repo.startswith("https://")
+
+    prompts = manifest["suggestedPrompts"]
+    assert isinstance(prompts, list) and len(prompts) == 3
+    assert all(isinstance(p, str) and p.strip() for p in prompts)
+
+    # Codex plugin fields
+    assert manifest["skills"] == "./skills/"
+    assert (ROOT / manifest["skills"]).is_dir()
+    assert manifest["mcpServers"] == "./mcp_config.json"
+    assert (ROOT / manifest["mcpServers"]).is_file()
+
+
+def test_claude_plugin_and_marketplace_manifests() -> None:
+    root_manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+
+    claude_plugin_path = ROOT / ".claude-plugin" / "plugin.json"
+    assert claude_plugin_path.is_file(), "Expected .claude-plugin/plugin.json to exist"
+    claude_plugin = json.loads(claude_plugin_path.read_text(encoding="utf-8"))
+    assert claude_plugin["name"] == "demo-builder"
+    assert claude_plugin["version"] == root_manifest["version"]
+    assert isinstance(claude_plugin["description"], str) and claude_plugin["description"].strip()
+    assert claude_plugin["skills"] == "./skills/"
+    assert claude_plugin["mcpServers"] == "./mcp_config.json"
+    assert (ROOT / claude_plugin["mcpServers"]).is_file()
+
+    marketplace_path = ROOT / ".claude-plugin" / "marketplace.json"
+    assert marketplace_path.is_file(), "Expected .claude-plugin/marketplace.json to exist"
+    marketplace = json.loads(marketplace_path.read_text(encoding="utf-8"))
+    assert isinstance(marketplace.get("name"), str) and marketplace["name"].strip()
+    assert isinstance(marketplace.get("owner"), dict) and marketplace["owner"].get("name")
+    plugins = marketplace.get("plugins")
+    assert isinstance(plugins, list) and plugins
+    entry = next((p for p in plugins if p.get("name") == "demo-builder"), None)
+    assert entry is not None, "Expected demo-builder entry in .claude-plugin/marketplace.json"
+    assert entry["source"] == "./"
+    assert entry["version"] == root_manifest["version"]
+
+
+def test_mcp_config_uses_shared_mcp_config_json() -> None:
+    assert not (ROOT / ".mcp.json").exists(), "Do not create protected root .mcp.json; use mcp_config.json"
+
+    cfg_path = ROOT / "mcp_config.json"
+    assert cfg_path.is_file(), "Expected mcp_config.json to exist"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    servers = cfg.get("mcpServers")
+    assert isinstance(servers, dict), "Expected mcpServers object in mcp_config.json"
+    server = servers.get("demo-builder")
+    assert isinstance(server, dict), "Expected demo-builder server in mcp_config.json"
+    assert server["command"] == "uvx"
+    assert server["args"] == ["--from", "demo-builder", "demo-builder-mcp"]
+
+
+def test_skill_copies_and_bundled_references_are_in_sync() -> None:
+    root_skill = ROOT / "SKILL.md"
+    bundled_skill = ROOT / "skills" / "demo-builder" / "SKILL.md"
+    assert root_skill.is_file()
+    assert bundled_skill.is_file(), "Expected skills/demo-builder/SKILL.md to exist"
+    assert bundled_skill.read_text(encoding="utf-8") == root_skill.read_text(encoding="utf-8")
+
+    for rel in (
+        Path("storyboard-schema.md"),
+        Path("personae") / "writer.md",
+        Path("personae") / "editor.md",
+    ):
+        root_ref = ROOT / "references" / rel
+        bundled_ref = ROOT / "skills" / "demo-builder" / "references" / rel
+        assert bundled_ref.is_file(), f"Expected {bundled_ref} to exist"
+        assert bundled_ref.read_text(encoding="utf-8") == root_ref.read_text(encoding="utf-8")
+
+
+def test_skill_is_vendor_agnostic_and_leads_with_mcp_tools() -> None:
+    for skill_path in (ROOT / "SKILL.md", ROOT / "skills" / "demo-builder" / "SKILL.md"):
+        text = skill_path.read_text(encoding="utf-8")
+        for token in (
+            "check_prerequisites",
+            "validate_storyboard",
+            "list_presets",
+            "plan_media",
+            "render_demo",
+            "mcp_config.json",
+            "demo-builder",
+            "scripts/record_demo.py",
+            "uvx --from . demo-builder-mcp",
+            "Claude Code",
+            "Codex",
+            "Antigravity",
+            "optional",
+            ".wav",
+            ".mp3",
+            "silent",
+        ):
+            assert token in text, f"Expected {token!r} in {skill_path}"
+        assert ".mcp.json" not in text, f"Unexpected protected .mcp.json reference in {skill_path}"
+
+        # MCP tools should be introduced before the CLI fallback section
+        mcp_pos = text.index("check_prerequisites")
+        cli_pos = text.index("scripts/record_demo.py")
+        assert mcp_pos < cli_pos, f"Expected MCP tools before CLI fallback in {skill_path}"

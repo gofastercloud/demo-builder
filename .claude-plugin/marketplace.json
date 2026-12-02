@@ -1,0 +1,22 @@
+{
+  "name": "demo-builder",
+  "owner": {
+    "name": "gofastercloud",
+    "url": "https://github.com/gofastercloud"
+  },
+  "plugins": [
+    {
+      "name": "demo-builder",
+      "source": "./",
+      "version": "0.2.0",
+      "description": "Record studio-polished, deterministic browser, terminal, and title-card product demo videos from declarative JSON storyboards with optional AI narration and music.",
+      "author": {
+        "name": "gofastercloud",
+        "url": "https://github.com/gofastercloud"
+      },
+      "homepage": "https://github.com/gofastercloud/demo-builder",
+      "repository": "https://github.com/gofastercloud/demo-builder",
+      "license": "MIT"
+    }
+  ]
+}
