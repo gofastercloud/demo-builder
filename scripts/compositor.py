@@ -53,8 +53,8 @@ def _strip_brackets(label: str) -> str:
 
 def _format_fps(fps: int | float) -> str:
     """Format a frame rate cleanly for ffmpeg filter options."""
-    if fps <= 0:
-        raise ValueError(f"fps must be positive, got {fps!r}")
+    if isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
+        raise ValueError(f"fps must be a positive finite number, got {fps!r}")
     if float(fps).is_integer():
         return str(int(fps))
     return f"{fps:g}"
@@ -68,6 +68,46 @@ def _rounded_mask_geq(radius: int) -> str:
     dy = f"max(0\\,max({r}-Y\\,Y-(H-{r})))"
     alpha_expr = f"if(lte(pow({dx}\\,2)+pow({dy}\\,2)\\,{r_sq})\\,alpha(X\\,Y)\\,0)"
     return f"geq=r='r(X\\,Y)':g='g(X\\,Y)':b='b(X\\,Y)':a='{alpha_expr}'"
+
+
+CARD_NONE_BG = "#0f172a"
+
+
+def _build_gradient_source(
+    width: int,
+    height: int,
+    fps: int | float,
+    preset: str,
+    duration: float | None = None,
+) -> str:
+    """Build an ffmpeg diagonal-gradient (or dark-slate ``none``) source filter chain."""
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Video dimensions must be positive, got {width}x{height}")
+    fps_str = _format_fps(fps)
+    if preset not in FRAME_PRESETS:
+        valid = ", ".join(sorted(FRAME_PRESETS))
+        raise ValueError(f"Unknown frame preset: {preset!r}. Expected one of: {valid}")
+
+    dur_opt = ""
+    if duration is not None:
+        _require_finite("Gradient duration", duration)
+        if duration <= 0.0:
+            raise ValueError(f"Gradient duration must be positive, got {duration}")
+        dur_opt = f":d={_fmt_num(duration)}"
+
+    gradient = FRAME_PRESETS[preset]
+    if gradient is None:
+        return f"color=c={CARD_NONE_BG}:s={width}x{height}:r={fps_str}{dur_opt},format=rgba"
+
+    (r1, g1, b1), (r2, g2, b2) = gradient
+    grad_geq = (
+        f"geq="
+        f"r='{r1}+({r2}-{r1})*(X/W+Y/H)/2':"
+        f"g='{g1}+({g2}-{g1})*(X/W+Y/H)/2':"
+        f"b='{b1}+({b2}-{b1})*(X/W+Y/H)/2':"
+        f"a='255'"
+    )
+    return f"color=c=black:s={width}x{height}:r={fps_str}{dur_opt},format=rgba,{grad_geq}"
 
 
 @dataclass(frozen=True)
@@ -166,11 +206,9 @@ def build_frame_filter(
     if not config.enabled:
         return [f"[{in_lbl}]null[{out_lbl}]"]
 
-    gradient = FRAME_PRESETS.get(config.preset)
-    if gradient is None:
+    if FRAME_PRESETS.get(config.preset) is None:
         return [f"[{in_lbl}]null[{out_lbl}]"]
 
-    (r1, g1, b1), (r2, g2, b2) = gradient
     canvas_w, canvas_h = compute_canvas_size(width, height, config)
     bar_height = WINDOW_BAR_HEIGHT if config.window_bar else 0
     card_w = width
@@ -186,14 +224,7 @@ def build_frame_filter(
     segments: list[str] = []
 
     # 1. Diagonal gradient backdrop canvas with guaranteed even dimensions.
-    grad_geq = (
-        f"geq="
-        f"r='{r1}+({r2}-{r1})*(X/W+Y/H)/2':"
-        f"g='{g1}+({g2}-{g1})*(X/W+Y/H)/2':"
-        f"b='{b1}+({b2}-{b1})*(X/W+Y/H)/2':"
-        f"a='255'"
-    )
-    segments.append(f"color=c=black:s={canvas_w}x{canvas_h}:r={fps_str},format=rgba,{grad_geq}[{bg_label}]")
+    segments.append(f"{_build_gradient_source(canvas_w, canvas_h, fps, config.preset)}[{bg_label}]")
 
     # 2. Foreground card: optional macOS window-bar chrome and rounded-corner alpha mask.
     fg_chain: list[str] = [f"[{in_lbl}]format=rgba"]
@@ -247,8 +278,8 @@ def _fmt_num(value: float) -> str:
 
 
 def _require_finite(name: str, value: float) -> None:
-    """Reject NaN and infinite numeric values."""
-    if not math.isfinite(value):
+    """Reject booleans, NaN, and infinite numeric values."""
+    if isinstance(value, bool) or not math.isfinite(value):
         raise ValueError(f"{name} must be a finite number, got {value!r}")
 
 
@@ -747,4 +778,326 @@ def build_pip_filter(
     return [
         ",".join(pip_chain) + f"[{prepared_lbl}]",
         f"[{base_lbl}][{prepared_lbl}]overlay=x={x_expr}:y={y_expr}:eof_action=pass:enable='{enable}'[{out_lbl}]",
+    ]
+
+
+CARD_ALIGNS: frozenset[str] = frozenset({"center", "left"})
+CARD_SCRIM_COLOUR = "black@0.22"
+DEFAULT_CARD_DURATION = 2.5
+_FONT_EXTENSIONS: tuple[str, ...] = (".ttf", ".otf", ".ttc", ".woff", ".woff2", ".dfont", ".pfb")
+
+
+def _escape_drawtext(text: str) -> str:
+    """Escape special characters for a single-quoted ffmpeg ``drawtext`` filter value."""
+    escaped = text.replace("\\", "\\\\")
+    for ch in (":", "%", "[", "]", ";", ","):
+        escaped = escaped.replace(ch, f"\\{ch}")
+    # Break out of single-quoted filter option syntax so av_get_token -> av_opt_set preserves '.
+    return escaped.replace("'", "'\\\\\\''")
+
+
+def _format_font_option(font: str | None) -> str:
+    """Format an optional ``drawtext`` ``fontfile=`` or ``font=`` parameter."""
+    if not font:
+        return ""
+    cleaned = font.strip()
+    if not cleaned:
+        return ""
+    is_path = "/" in cleaned or "\\" in cleaned or cleaned.lower().endswith(_FONT_EXTENSIONS)
+    key = "fontfile" if is_path else "font"
+    return f":{key}='{_escape_drawtext(cleaned)}'"
+
+
+def _split_card_lines(text: str | None) -> list[str]:
+    """Split optional card text on newlines, omitting blank/whitespace-only lines."""
+    if not text:
+        return []
+    return [line.rstrip("\r") for line in text.split("\n") if line.strip()]
+
+
+@dataclass(frozen=True)
+class CardConfig:
+    """Configuration for a pure-ffmpeg intro, outro, or chapter-slate title card."""
+
+    title: str | None = None
+    subtitle: str | None = None
+    eyebrow: str | None = None
+    logo: str | None = None
+    preset: str = DEFAULT_PRESET
+    duration: float = DEFAULT_CARD_DURATION
+    align: str = "center"
+    logo_height: int = 96
+    title_size: int = 56
+    subtitle_size: int = 26
+    eyebrow_size: int = 20
+    title_color: str = "#ffffff"
+    subtitle_color: str = "#f1f5f9"
+    eyebrow_color: str = "#e2e8f0"
+    font: str | None = None
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.preset not in FRAME_PRESETS:
+            valid = ", ".join(sorted(FRAME_PRESETS))
+            raise ValueError(f"Unknown card preset: {self.preset!r}. Expected one of: {valid}")
+        _require_finite("CardConfig duration", self.duration)
+        if self.duration <= 0.0:
+            raise ValueError(f"CardConfig duration must be positive, got {self.duration}")
+        for field_name, val in (
+            ("logo_height", self.logo_height),
+            ("title_size", self.title_size),
+            ("subtitle_size", self.subtitle_size),
+            ("eyebrow_size", self.eyebrow_size),
+        ):
+            _require_finite(f"CardConfig {field_name}", val)
+            if val <= 0:
+                raise ValueError(f"CardConfig {field_name} must be positive, got {val}")
+        if self.align not in CARD_ALIGNS:
+            valid = ", ".join(sorted(CARD_ALIGNS))
+            raise ValueError(f"Unknown card alignment: {self.align!r}. Expected one of: {valid}")
+        for field_name, colour in (
+            ("title_color", self.title_color),
+            ("subtitle_color", self.subtitle_color),
+            ("eyebrow_color", self.eyebrow_color),
+        ):
+            if not isinstance(colour, str) or not _SAFE_COLOUR_RE.match(colour):
+                raise ValueError(
+                    f"CardConfig {field_name} must be a valid hex or named colour (with optional @opacity), "
+                    f"got {colour!r}"
+                )
+        for field_name, val in (("fade_in", self.fade_in), ("fade_out", self.fade_out)):
+            _require_finite(f"CardConfig {field_name}", val)
+            if val < 0.0:
+                raise ValueError(f"CardConfig {field_name} must be non-negative, got {val}")
+        if self.fade_in + self.fade_out > self.duration:
+            raise ValueError(
+                f"CardConfig fade_in + fade_out ({self.fade_in + self.fade_out}s) "
+                f"must not exceed duration ({self.duration}s)"
+            )
+        has_content = any(
+            isinstance(value, str) and value.strip() != ""
+            for value in (self.title, self.subtitle, self.eyebrow, self.logo)
+        )
+        if not has_content:
+            raise ValueError(
+                "CardConfig requires at least one non-empty content field (title, subtitle, eyebrow, or logo)"
+            )
+
+
+def _extract_duration(mapping: Mapping[str, Any]) -> float | None:
+    """Extract duration in seconds from ``duration`` or ``duration_ms`` keys."""
+    if mapping.get("duration") is not None:
+        raw = mapping["duration"]
+        if isinstance(raw, bool):
+            raise ValueError(f"Card duration must be a number, got {raw!r}")
+        return float(raw)
+    if mapping.get("duration_ms") is not None:
+        raw_ms = mapping["duration_ms"]
+        if isinstance(raw_ms, bool):
+            raise ValueError(f"Card duration_ms must be a number, got {raw_ms!r}")
+        return float(raw_ms) / 1000.0
+    return None
+
+
+def resolve_card_config(spec_or_card: Any, *, default_preset: str = DEFAULT_PRESET) -> CardConfig:
+    """Resolve a flat scene mapping or nested ``card`` mapping into a validated :class:`CardConfig`.
+
+    Nested ``card`` keys override flat keys. Both ``duration`` (seconds) and
+    ``duration_ms`` (milliseconds) are supported, and ``preset`` defaults to
+    ``default_preset``.
+    """
+    if isinstance(spec_or_card, CardConfig):
+        return spec_or_card
+    if not isinstance(spec_or_card, Mapping):
+        raise ValueError(f"Unsupported card specification: {spec_or_card!r}")
+
+    nested = spec_or_card.get("card")
+    if isinstance(nested, CardConfig):
+        return nested
+    if nested is not None and not isinstance(nested, Mapping):
+        raise ValueError(f"Nested 'card' specification must be a mapping, got {nested!r}")
+
+    merged: dict[str, Any] = dict(spec_or_card)
+    if nested is not None:
+        merged.update(nested)
+
+    duration = _extract_duration(nested) if nested is not None else None
+    if duration is None:
+        duration = _extract_duration(spec_or_card)
+    if duration is None:
+        duration = DEFAULT_CARD_DURATION
+
+    preset = merged.get("preset")
+    if preset is None:
+        preset = default_preset
+    if not isinstance(preset, str):
+        raise ValueError(f"Card preset must be a string, got {preset!r}")
+
+    def _opt_str(key: str) -> str | None:
+        val = merged.get(key)
+        if val is None:
+            return None
+        if not isinstance(val, str):
+            raise ValueError(f"Card {key} must be a string, got {val!r}")
+        return val
+
+    def _str_or_default(key: str, default: str) -> str:
+        val = merged.get(key)
+        if val is None:
+            return default
+        if not isinstance(val, str):
+            raise ValueError(f"Card {key} must be a string, got {val!r}")
+        return val
+
+    def _int_or_default(key: str, default: int) -> int:
+        val = merged.get(key)
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            raise ValueError(f"Card {key} must be an integer, got {val!r}")
+        return int(val)
+
+    def _float_or_default(key: str, default: float) -> float:
+        val = merged.get(key)
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            raise ValueError(f"Card {key} must be a number, got {val!r}")
+        return float(val)
+
+    font_val = _opt_str("font")
+    if font_val is not None and not font_val.strip():
+        font_val = None
+
+    return CardConfig(
+        title=_opt_str("title"),
+        subtitle=_opt_str("subtitle"),
+        eyebrow=_opt_str("eyebrow"),
+        logo=_opt_str("logo"),
+        preset=preset,
+        duration=duration,
+        align=_str_or_default("align", "center"),
+        logo_height=_int_or_default("logo_height", 96),
+        title_size=_int_or_default("title_size", 56),
+        subtitle_size=_int_or_default("subtitle_size", 26),
+        eyebrow_size=_int_or_default("eyebrow_size", 20),
+        title_color=_str_or_default("title_color", "#ffffff"),
+        subtitle_color=_str_or_default("subtitle_color", "#f1f5f9"),
+        eyebrow_color=_str_or_default("eyebrow_color", "#e2e8f0"),
+        font=font_val,
+        fade_in=_float_or_default("fade_in", 0.0),
+        fade_out=_float_or_default("fade_out", 0.0),
+    )
+
+
+def build_card_filter(
+    output_label: str,
+    width: int,
+    height: int,
+    fps: int | float,
+    config: CardConfig,
+    *,
+    logo_input_label: str | None = None,
+) -> list[str]:
+    """Build deterministic ffmpeg filtergraph segments for a title, intro, or outro card."""
+    out_lbl = _strip_brackets(output_label)
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Video dimensions must be positive, got {width}x{height}")
+    _format_fps(fps)
+
+    canvas_w = _even(width)
+    canvas_h = _even(height)
+    left_margin = max(48, round(canvas_w * 0.08))
+
+    bg_src = _build_gradient_source(canvas_w, canvas_h, fps, config.preset, duration=config.duration)
+    scrim = f"drawbox=x=0:y=0:w=iw:h=ih:color={CARD_SCRIM_COLOUR}:t=fill"
+    bg_chain = f"{bg_src},{scrim}"
+
+    # Gather text blocks in top-to-bottom visual hierarchy order.
+    text_blocks: list[tuple[list[str], int, int, str, int]] = []
+    eyebrow_lines = _split_card_lines(config.eyebrow)
+    if eyebrow_lines:
+        text_blocks.append(
+            (
+                eyebrow_lines,
+                config.eyebrow_size,
+                round(config.eyebrow_size * 1.35),
+                config.eyebrow_color,
+                max(12, round(config.eyebrow_size * 0.7)),
+            )
+        )
+    title_lines = _split_card_lines(config.title)
+    if title_lines:
+        text_blocks.append(
+            (
+                title_lines,
+                config.title_size,
+                round(config.title_size * 1.2),
+                config.title_color,
+                max(16, round(config.title_size * 0.35)),
+            )
+        )
+    subtitle_lines = _split_card_lines(config.subtitle)
+    if subtitle_lines:
+        text_blocks.append(
+            (
+                subtitle_lines,
+                config.subtitle_size,
+                round(config.subtitle_size * 1.4),
+                config.subtitle_color,
+                0,
+            )
+        )
+
+    has_logo = logo_input_label is not None
+    logo_gap = max(24, round(config.logo_height * 0.35)) if (has_logo and text_blocks) else 0
+
+    total_h = 0
+    if has_logo:
+        total_h += config.logo_height + logo_gap
+    for idx, (lines, _size, line_h, _colour, gap_after) in enumerate(text_blocks):
+        total_h += len(lines) * line_h
+        if idx < len(text_blocks) - 1:
+            total_h += gap_after
+
+    cursor_y = max(0, (canvas_h - total_h) // 2)
+    logo_y = cursor_y
+    if has_logo:
+        cursor_y += config.logo_height + logo_gap
+
+    font_opt = _format_font_option(config.font)
+    text_x = "(w-text_w)/2" if config.align == "center" else str(left_margin)
+
+    post_filters: list[str] = []
+    for idx, (lines, size, line_h, colour, gap_after) in enumerate(text_blocks):
+        for line in lines:
+            post_filters.append(
+                f"drawtext=text='{_escape_drawtext(line)}':expansion=none{font_opt}:"
+                f"fontsize={size}:fontcolor={colour}:x={text_x}:y={cursor_y}"
+            )
+            cursor_y += line_h
+        if idx < len(text_blocks) - 1:
+            cursor_y += gap_after
+
+    if config.fade_in > 0.0:
+        post_filters.append(f"fade=t=in:st=0:d={_fmt_num(config.fade_in)}")
+    if config.fade_out > 0.0:
+        fade_out_start = max(0.0, config.duration - config.fade_out)
+        post_filters.append(f"fade=t=out:st={_fmt_num(fade_out_start)}:d={_fmt_num(config.fade_out)}")
+
+    post_suffix = f",{','.join(post_filters)}" if post_filters else ""
+
+    if not has_logo:
+        return [f"{bg_chain}{post_suffix}[{out_lbl}]"]
+
+    logo_in = _strip_brackets(logo_input_label)
+    bg_lbl = f"_card_{out_lbl}_bg"
+    logo_lbl = f"_card_{out_lbl}_logo"
+    logo_x = "(W-w)/2" if config.align == "center" else str(left_margin)
+
+    return [
+        f"{bg_chain}[{bg_lbl}]",
+        f"[{logo_in}]scale=-1:{config.logo_height}:flags=lanczos,format=rgba[{logo_lbl}]",
+        f"[{bg_lbl}][{logo_lbl}]overlay=x={logo_x}:y={logo_y}:eof_action=repeat{post_suffix}[{out_lbl}]",
     ]
