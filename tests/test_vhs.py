@@ -115,6 +115,83 @@ class TestCompileTapeSettings:
         tape = vhs_compiler.compile_tape(spec, Path("/tmp/out.mp4"))
         assert "Set TypingSpeed 60ms" in tape
 
+    def test_window_bar_null_terminal_and_top_level_omits_directive(self) -> None:
+        for spec in (
+            {
+                "mode": "terminal",
+                "terminal": {"window_bar": None},
+                "steps": [{"action": "enter"}],
+            },
+            {
+                "mode": "terminal",
+                "window_bar": None,
+                "steps": [{"action": "enter"}],
+            },
+        ):
+            tape = vhs_compiler.compile_tape(spec, Path("/tmp/out.mp4"))
+            assert "Set WindowBar" not in tape
+            tape_with_timings, _ = vhs_compiler.compile_tape_with_timings(spec, Path("/tmp/out.mp4"))
+            assert "Set WindowBar" not in tape_with_timings
+
+    def test_window_bar_precedence_and_default(self) -> None:
+        # terminal.window_bar: None overrides non-null top-level window_bar
+        spec_term_none: dict[str, Any] = {
+            "mode": "terminal",
+            "window_bar": "Rings",
+            "terminal": {"window_bar": None},
+            "steps": [{"action": "enter"}],
+        }
+        tape_term_none = vhs_compiler.compile_tape(spec_term_none, Path("/tmp/out.mp4"))
+        assert "Set WindowBar" not in tape_term_none
+
+        # Non-null terminal.window_bar overrides top-level window_bar: None
+        spec_term_rings: dict[str, Any] = {
+            "mode": "terminal",
+            "window_bar": None,
+            "terminal": {"window_bar": "Rings"},
+            "steps": [{"action": "enter"}],
+        }
+        tape_term_rings = vhs_compiler.compile_tape(spec_term_rings, Path("/tmp/out.mp4"))
+        assert "Set WindowBar Rings" in tape_term_rings
+
+        # Omitting window_bar defaults to Colorful
+        spec_default: dict[str, Any] = {
+            "mode": "terminal",
+            "steps": [{"action": "enter"}],
+        }
+        tape_default = vhs_compiler.compile_tape(spec_default, Path("/tmp/out.mp4"))
+        assert "Set WindowBar Colorful" in tape_default
+
+    def test_numeric_settings_none_fall_back_to_defaults(self) -> None:
+        for spec in (
+            {
+                "mode": "terminal",
+                "width": None,
+                "height": None,
+                "fps": None,
+                "font_size": None,
+                "padding": None,
+                "steps": [{"action": "enter"}],
+            },
+            {
+                "mode": "terminal",
+                "terminal": {
+                    "width": None,
+                    "height": None,
+                    "fps": None,
+                    "font_size": None,
+                    "padding": None,
+                },
+                "steps": [{"action": "enter"}],
+            },
+        ):
+            tape = vhs_compiler.compile_tape(spec, Path("/tmp/out.mp4"))
+            assert f"Set Width {vhs_compiler.DEFAULT_WIDTH}" in tape
+            assert f"Set Height {vhs_compiler.DEFAULT_HEIGHT}" in tape
+            assert f"Set Framerate {vhs_compiler.DEFAULT_FPS}" in tape
+            assert f"Set FontSize {vhs_compiler.DEFAULT_FONT_SIZE}" in tape
+            assert f"Set Padding {vhs_compiler.DEFAULT_PADDING}" in tape
+
 
 class TestCompileTapeActions:
     """Verify all supported terminal step actions, escaping, and errors."""
