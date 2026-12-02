@@ -362,6 +362,12 @@ def _probe_duration(path: Path) -> float:
     return float(r.stdout.strip())
 
 
+def _clamp_poster_time(poster_time: float, duration: float) -> float:
+    """Clamp poster extraction timestamp to [0.0, max(0.0, duration - 0.1)]."""
+    max_time = max(0.0, round(duration - 0.1, 6))
+    return min(max(0.0, poster_time), max_time)
+
+
 def _escape_ffmpeg_subtitles_path(path: Path) -> str:
     """Escape and single-quote a filesystem path for ffmpeg's subtitles video filter."""
     raw = str(path.resolve())
@@ -631,22 +637,31 @@ def _transcode(
             stderr=subprocess.PIPE,
         )
 
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-ss",
-            str(poster_time),
-            "-i",
-            str(mp4_path),
-            "-frames:v",
-            "1",
-            str(poster_path),
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
+    mp4_dur = _probe_duration(mp4_path)
+    effective_poster_time = _clamp_poster_time(poster_time, mp4_dur)
+
+    def _extract_poster(ts: float) -> None:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                str(ts),
+                "-i",
+                str(mp4_path),
+                "-frames:v",
+                "1",
+                str(poster_path),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+
+    poster_path.unlink(missing_ok=True)
+    _extract_poster(effective_poster_time)
+    if (not poster_path.is_file() or poster_path.stat().st_size == 0) and effective_poster_time > 0.0:
+        _extract_poster(0.0)
 
     mp4_kb = mp4_path.stat().st_size // 1024
     msg = f"Wrote {mp4_path} ({mp4_kb} KB) and poster {poster_path}"
@@ -1234,6 +1249,22 @@ def _record_single_unit(
     )
 
 
+def _storyboard_uses_browser(spec: dict[str, Any], scene_specs: list[dict[str, Any]]) -> bool:
+    """Return True if the storyboard (or any scene or PiP within it) uses browser mode."""
+    if not scene_specs:
+        return spec.get("mode", "browser") == "browser"
+    for idx, s_spec in enumerate(scene_specs):
+        if s_spec.get("mode", "browser") == "browser":
+            return True
+        raw_pip = s_spec.get("pip")
+        if (
+            isinstance(raw_pip, dict)
+            and _build_scene_spec(s_spec, raw_pip, idx).get("mode", "browser") == "browser"
+        ):
+            return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Record a scripted browser or terminal product demo video.")
     parser.add_argument("storyboard", type=Path, help="Path to storyboard JSON file")
@@ -1290,7 +1321,6 @@ def main(argv: list[str] | None = None) -> int:
     width = int(args.width if args.width is not None else term_spec.get("width", spec.get("width", 1280)))
     height = int(args.height if args.height is not None else term_spec.get("height", spec.get("height", 720)))
     fps = int(args.fps if args.fps is not None else term_spec.get("fps", spec.get("fps", 30)))
-    poster_time = float(args.poster_time if args.poster_time is not None else spec.get("poster_time", 1.5))
     frame_config = resolve_frame_config(spec.get("frame"), no_frame=args.no_frame)
 
     music = extract_music(spec)
@@ -1328,6 +1358,13 @@ def main(argv: list[str] | None = None) -> int:
         per_scene_cues = []
         global_cues = []
         all_cues = extract_cues(spec)
+
+    if args.poster_time is not None:
+        poster_time = float(args.poster_time)
+    elif spec.get("poster_time") is not None:
+        poster_time = float(spec["poster_time"])
+    else:
+        poster_time = 4.0 if _storyboard_uses_browser(spec, scene_specs) else 1.5
 
     missing_cues = find_missing_clips(all_cues, narration_dir) if all_cues else []
     music_path: Path | None = None
