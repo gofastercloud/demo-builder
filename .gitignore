@@ -7,4 +7,6 @@ __pycache__/
 dist/
 *.mp4
 *.webm
+!docs/assets/demos/*.mp4
+!docs/assets/demos/*.webm
 .worktrees/
