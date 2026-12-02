@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "demo-builder": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "demo-builder",
+        "demo-builder-mcp"
+      ]
+    }
+  }
+}
