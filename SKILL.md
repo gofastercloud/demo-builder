@@ -9,14 +9,16 @@ Turns a declarative JSON storyboard into crisp, studio-polished product demo vid
 
 - **Browser mode (`"mode": "browser"`, default):** runs deterministically against a live URL (local dev server or static file server) and injects a smooth animated cursor with click ripples so viewers can follow every interaction.
 - **Terminal mode (`"mode": "terminal"`):** compiles the storyboard into a Charmbracelet `vhs` `.tape` script (defaulting to the Catppuccin Mocha theme with realistic typing cadences: `smooth`, `brisk`, `human`, `typewriter`) and renders a crisp terminal recording without Playwright.
+- **Card mode (`"mode": "card"`):** renders pure-`ffmpeg` intro, outro, and chapter-slate cards over `ray.so`-style gradient presets (`catppuccin`, `midnight`, `sunset`, `aurora`, or `none`) with an optional logo PNG, multi-line typography, and seamless `xfade` transitions into and out of live footage.
 - **Studio polish (`ffmpeg` compositor):** applies `ray.so`-style gradient presentation framing by default (`catppuccin`, `midnight`, `sunset`, `aurora`, or disabled via `--no-frame`), synced camera zooms and spotlight/callout highlights, and multi-scene `xfade` transitions with Picture-in-Picture (`pip`) overlays.
 - **Narration, music & captions:** synthesises timed TTS voiceover cues and instrumental background music via the `fal.ai` OAuth MCP (zero API keys), pads steps to match clip durations, auto-ducks music beneath speech, emits synced WebVTT/SRT sidecars, and optionally burns captions into the video.
 
 ## Prerequisites
 
-- `ffmpeg` (and `ffprobe`) on `PATH`
+- `ffmpeg` (and `ffprobe`) on `PATH` — text-bearing `"mode": "card"` scenes require `ffmpeg` built with `drawtext`/`libfreetype` (on macOS: `brew install ffmpeg-full`; logo-only cards work without `drawtext`)
 - **Browser mode:** `uv` (runs Playwright in an ephemeral environment with `uv run --with playwright` — no repo dependencies needed) and Playwright Chromium installed once (`uv run --with playwright playwright install chromium`)
 - **Terminal mode:** Charmbracelet `vhs` on `PATH` (e.g. `brew install vhs`) — Playwright is not required
+- **Card mode:** pure `ffmpeg` — neither Playwright nor `vhs` is required
 - **Narration & music (optional):** the `fal.ai` OAuth MCP server connected in your agent client (no `FAL_KEY` or API keys required)
 
 ## Creative & Production Workflow (2-Pass)
@@ -111,4 +113,4 @@ Narrated demo with synced WebVTT captions:
 
 - [references/personae/writer.md](./references/personae/writer.md): Writer persona for turning product briefs into story-driven storyboard JSON.
 - [references/personae/editor.md](./references/personae/editor.md): Editor persona for reviewing storyboard JSON, posters, frames, and captions before final render.
-- [references/storyboard-schema.md](./references/storyboard-schema.md): full storyboard JSON schema for browser/terminal modes, `frame` presets, `zoom`/`highlight` effects, multi-scene `scenes`/`transition`/`pip`, terminal `cadence`, `narration`, `music`, `captions`, and working examples.
+- [references/storyboard-schema.md](./references/storyboard-schema.md): full storyboard JSON schema for browser/terminal/card modes, `frame` presets, `zoom`/`highlight` effects, multi-scene `scenes`/`transition`/`pip`, terminal `cadence`, `narration`, `music`, `captions`, and working examples.

@@ -1,13 +1,13 @@
 # Storyboard Schema Reference
 
-A `demo-builder` storyboard is a JSON file describing the recording mode (`browser` or `terminal`), optional `ray.so`-style presentation framing, viewport or terminal appearance, synced zooms and highlights, multi-scene transitions and Picture-in-Picture (`pip`) overlays, narration, background music, captions, and ordered actions.
+A `demo-builder` storyboard is a JSON file describing the recording mode (`browser`, `terminal`, or `card`), optional `ray.so`-style presentation framing, viewport or terminal appearance, synced zooms and highlights, multi-scene transitions and Picture-in-Picture (`pip`) overlays, narration, background music, captions, and ordered actions.
 
 ## Top-level fields
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | string | filename stem | Output stem for `<name>.mp4`, `<name>.webm`, `<name>.png`, `<name>.vtt`, `<name>.srt` |
-| `mode` | `"browser"` \| `"terminal"` | `"browser"` | Recording backend: Playwright Chromium (`browser`) or Charmbracelet `vhs` (`terminal`) |
+| `mode` | `"browser"` \| `"terminal"` \| `"card"` | `"browser"` | Recording backend: Playwright Chromium (`browser`), Charmbracelet `vhs` (`terminal`), or pure-`ffmpeg` title/intro/outro/chapter-slate card (`card`) |
 | `width` | int | `1280` | Viewport or terminal width in pixels |
 | `height` | int | `720` | Viewport or terminal height in pixels |
 | `fps` | int | `30` | Output video framerate |
@@ -19,7 +19,7 @@ A `demo-builder` storyboard is a JSON file describing the recording mode (`brows
 | `narration` | object | `{}` | Narration defaults, step padding, and explicit cues (see below) |
 | `music` | object | omitted | Optional instrumental background music track with automatic sidechain ducking (see below) |
 | `captions` | object | `{}` | Caption wrapping and burn-in configuration (see below) |
-| `steps` | list | required (single-scene) | Ordered list of actions for the chosen `mode` |
+| `steps` | list | required (single-scene `browser`/`terminal`) | Ordered list of actions for the chosen `mode` (omitted for `card` mode) |
 | `scenes` | list | omitted | Multi-scene array (replaces top-level `steps`; see below) |
 
 ## Presentation Frame (`frame`)
@@ -125,6 +125,37 @@ Every terminal action accepts an optional `after_ms` pause (emitted as `Sleep <m
 - `{"action": "hide"}` — pauses frame capture (`Hide`) for off-camera setup commands
 - `{"action": "show"}` — resumes frame capture (`Show`)
 - `{"action": "wait", "pattern": "\\$", "timeout": "10s"}` — waits for terminal output matching an optional regex `pattern` with an optional `timeout`
+
+## Card scenes (`mode: "card"`)
+
+Use `"mode": "card"` to render pure-`ffmpeg` intro, outro, and chapter-slate title cards without Playwright or `vhs`. A card may be used standalone at the top level or as a scene inside `scenes` (no `steps` array is required). At least one non-empty content field (`title`, `subtitle`, `eyebrow`, or `logo`) must be supplied.
+
+- **Flat or nested `card` object:** card fields can sit directly on the top-level/scene object or inside a nested `"card": { ... }` object (nested `card` keys override flat keys at the same level).
+- **Automatic full-bleed `xfade` framing alignment:** standalone cards render full-bleed at `width x height` and skip outer `frame` wrapping so they are never double-framed. In multi-scene storyboards containing any `mode: "card"` scene while `frame` is enabled, cards automatically render full-bleed at the framed canvas dimensions and live browser/terminal scenes are pre-framed to those exact canvas dimensions before `xfade` stitching, ensuring seamless transitions across cards and live footage.
+- **`ffmpeg` `drawtext` note:** cards with text (`title`, `subtitle`, or `eyebrow`) require an `ffmpeg` build with `drawtext`/`libfreetype` (on macOS: `brew install ffmpeg-full`). Logo-only cards do not require `drawtext`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `title` | string \| null | `null` | Primary headline text (supports `\n` for multi-line rendering) |
+| `subtitle` | string \| null | `null` | Supporting line rendered beneath `title` |
+| `eyebrow` | string \| null | `null` | Small label rendered above `title` |
+| `preset` | string | inherits `frame.preset` (or `"catppuccin"`) | `ray.so` gradient preset: `"catppuccin"`, `"midnight"`, `"sunset"`, `"aurora"`, or `"none"` (dark slate `#0f172a`) |
+| `duration` | float | `2.5` | Card duration in seconds (`> 0`) |
+| `duration_ms` | float | omitted | Alternative card duration in milliseconds (`duration` takes precedence at the same level; nested `card` overrides flat) |
+| `logo` | string \| null | `null` | Optional path to a logo PNG/image (resolved relative to the storyboard file directory, then CWD) |
+| `logo_height` | int | `96` | Rendered logo height in pixels (aspect ratio preserved) |
+| `align` | string | `"center"` | Horizontal layout alignment: `"center"` or `"left"` |
+| `title_size` | int | `56` | Title font size in pixels |
+| `subtitle_size` | int | `26` | Subtitle font size in pixels |
+| `eyebrow_size` | int | `20` | Eyebrow font size in pixels |
+| `title_color` | string | `"#ffffff"` | Title text colour (hex or named `ffmpeg` colour, optional `@opacity`) |
+| `subtitle_color` | string | `"#f1f5f9"` | Subtitle text colour |
+| `eyebrow_color` | string | `"#e2e8f0"` | Eyebrow text colour |
+| `font` | string \| null | `null` | Font family name or font file path passed to `ffmpeg` `drawtext` |
+| `fade_in` | float | `0.0` | Fade-in duration in seconds (`fade_in + fade_out <= duration`) |
+| `fade_out` | float | `0.0` | Fade-out duration in seconds (`fade_in + fade_out <= duration`) |
+| `narrate` | string \| object | omitted | Optional card narration cue; when `pad_steps: true`, card duration extends to at least `clip_duration + gap_ms` |
+| `card` | object | omitted | Optional nested object holding any of the card fields above (overrides flat keys) |
 
 ## Multi-Scene Storyboards (`scenes`, `transition`, `pip`)
 
@@ -402,6 +433,111 @@ Whenever a storyboard produces narration cues, `record_demo.py` automatically wr
           }
         }
       ]
+    }
+  ]
+}
+```
+
+### Card-framed multi-scene storyboard (intro card → `xfade` → live scene → chapter slate → `xfade` → outro card)
+
+```json
+{
+  "name": "release-walkthrough",
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "poster_time": 4.5,
+  "frame": {
+    "preset": "aurora",
+    "padding": 48,
+    "radius": 16,
+    "shadow": true
+  },
+  "narration": {
+    "model": "fal-ai/kokoro/american-english",
+    "voice": "af_heart",
+    "speed": 1.0,
+    "pad_steps": true,
+    "gap_ms": 250
+  },
+  "scenes": [
+    {
+      "mode": "card",
+      "eyebrow": "DEMO BUILDER 2.0",
+      "title": "Deterministic Product Demos",
+      "subtitle": "Pure-ffmpeg title cards with seamless xfade transitions.",
+      "duration": 2.4,
+      "align": "center",
+      "fade_in": 0.3,
+      "narrate": "Meet deterministic product demos with built-in title cards.",
+      "transition": {
+        "type": "fade",
+        "duration": 0.45
+      }
+    },
+    {
+      "mode": "terminal",
+      "terminal": {
+        "theme": "Catppuccin Mocha",
+        "font_size": 18,
+        "window_bar": "Colorful",
+        "cadence": "smooth"
+      },
+      "transition": {
+        "type": "smoothleft",
+        "duration": 0.45
+      },
+      "steps": [
+        {"action": "pause", "ms": 400},
+        {
+          "action": "type",
+          "text": "uv run pytest -q",
+          "enter": true,
+          "after_ms": 1100,
+          "narrate": "Verify your workflow locally in one fast command."
+        }
+      ]
+    },
+    {
+      "mode": "card",
+      "card": {
+        "eyebrow": "CHAPTER 02",
+        "title": "Live Browser Capture",
+        "subtitle": "Animated cursor, zooms, and spotlight callouts",
+        "duration_ms": 2000,
+        "align": "left",
+        "title_size": 52,
+        "subtitle_size": 24,
+        "eyebrow_size": 18
+      },
+      "transition": {
+        "type": "smoothleft",
+        "duration": 0.45
+      }
+    },
+    {
+      "mode": "browser",
+      "transition": {
+        "type": "fade",
+        "duration": 0.45
+      },
+      "steps": [
+        {"action": "goto", "url": "http://127.0.0.1:8765/app.html", "wait_until": "networkidle"},
+        {
+          "action": "click",
+          "selector": "#deploy-btn",
+          "after_ms": 1000,
+          "narrate": "Ship polished walkthroughs ready for docs and release notes."
+        }
+      ]
+    },
+    {
+      "mode": "card",
+      "eyebrow": "GET STARTED",
+      "title": "docs.example.com/demo-builder",
+      "subtitle": "Install the skill and render in minutes",
+      "duration": 2.5,
+      "fade_out": 0.4
     }
   ]
 }
