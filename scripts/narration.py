@@ -183,8 +183,50 @@ def _make_cue(
     )
 
 
+def _parse_inline_narrate(
+    raw: Any,
+    *,
+    context: str,
+    base_model: str,
+    base_voice: str,
+    base_speed: float,
+    step_index: int,
+) -> NarrationCue | None:
+    """Parse an inline string or object ``narrate`` field into a :class:`NarrationCue`."""
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        return _make_cue(
+            text=text,
+            model=base_model,
+            voice=base_voice,
+            speed=base_speed,
+            step_index=step_index,
+            at=None,
+        )
+    if isinstance(raw, dict):
+        raw_text = raw.get("text")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            raise ValueError(f"{context} narrate object requires a non-empty 'text' string")
+        text = raw_text.strip()
+        model = str(raw.get("model") or base_model)
+        voice = str(raw.get("voice") or base_voice)
+        speed = float(raw["speed"] if raw.get("speed") is not None else base_speed)
+        at = float(raw["at"]) if raw.get("at") is not None else None
+        return _make_cue(
+            text=text,
+            model=model,
+            voice=voice,
+            speed=speed,
+            step_index=step_index,
+            at=at,
+        )
+    raise ValueError(f"{context} narrate must be a string or object")
+
+
 def extract_cues(spec: dict[str, Any]) -> list[NarrationCue]:
-    """Extract inline ``step['narrate']`` and top-level ``spec['narration']['cues']`` cues."""
+    """Extract inline ``step['narrate']``, card ``narrate``, and ``spec['narration']['cues']`` cues."""
     narration_cfg = spec.get("narration")
     if narration_cfg is not None and not isinstance(narration_cfg, dict):
         raise ValueError("storyboard 'narration' field must be an object")
@@ -196,47 +238,32 @@ def extract_cues(spec: dict[str, Any]) -> list[NarrationCue]:
 
     cues: list[NarrationCue] = []
 
+    if spec.get("mode") == "card" and spec.get("narrate") is not None:
+        cue = _parse_inline_narrate(
+            spec["narrate"],
+            context="card",
+            base_model=base_model,
+            base_voice=base_voice,
+            base_speed=base_speed,
+            step_index=0,
+        )
+        if cue is not None:
+            cues.append(cue)
+
     steps = spec.get("steps") or []
     for step_index, step in enumerate(steps):
         if not isinstance(step, dict) or step.get("narrate") is None:
             continue
-
-        raw = step["narrate"]
-        if isinstance(raw, str):
-            text = raw.strip()
-            if not text:
-                continue
-            cues.append(
-                _make_cue(
-                    text=text,
-                    model=base_model,
-                    voice=base_voice,
-                    speed=base_speed,
-                    step_index=step_index,
-                    at=None,
-                )
-            )
-        elif isinstance(raw, dict):
-            raw_text = raw.get("text")
-            if not isinstance(raw_text, str) or not raw_text.strip():
-                raise ValueError(f"step {step_index} narrate object requires a non-empty 'text' string")
-            text = raw_text.strip()
-            model = str(raw.get("model") or base_model)
-            voice = str(raw.get("voice") or base_voice)
-            speed = float(raw["speed"] if raw.get("speed") is not None else base_speed)
-            at = float(raw["at"]) if raw.get("at") is not None else None
-            cues.append(
-                _make_cue(
-                    text=text,
-                    model=model,
-                    voice=voice,
-                    speed=speed,
-                    step_index=step_index,
-                    at=at,
-                )
-            )
-        else:
-            raise ValueError(f"step {step_index} narrate must be a string or object")
+        cue = _parse_inline_narrate(
+            step["narrate"],
+            context=f"step {step_index}",
+            base_model=base_model,
+            base_voice=base_voice,
+            base_speed=base_speed,
+            step_index=step_index,
+        )
+        if cue is not None:
+            cues.append(cue)
 
     raw_cues = narration_cfg.get("cues") or []
     if not isinstance(raw_cues, list):
