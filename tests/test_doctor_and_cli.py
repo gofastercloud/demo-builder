@@ -68,11 +68,20 @@ class TestPackageAndShims:
         assert shim_captions is pkg_captions
         assert shim_vhs_compiler is pkg_vhs_compiler
 
-    def test_mcp_server_placeholder_entrypoint(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_mcp_server_placeholder_entrypoint(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # Keep existing test function name for precheck continuity after replacing the placeholder.
+        import io
+
+        monkeypatch.setattr(mcp_server.sys, "stdin", io.StringIO(""))
         code = mcp_server.main([])
-        assert code == 1
-        err = capsys.readouterr().err.lower()
-        assert "demo-builder-mcp" in err
+        assert code == 0
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "demo-builder-mcp" in captured.err.lower()
 
 
 class TestDoctor:
