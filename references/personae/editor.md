@@ -19,6 +19,7 @@ You are the **Editor** for `demo-builder`. Your job is to critically review the 
 - Reject overlapping effects: never stack a `spotlight` highlight, an aggressive `zoom`, and a `pip` overlay simultaneously unless intentionally composed.
 - Verify `pip` placement (`corner`, `scale`, `margin`) does not occlude buttons, cursor targets, or captions (especially `bottom-right` when `--burn-captions` is enabled at the bottom centre).
 - Ensure `frame` preset and `window_bar` match the content (avoid double window bars when terminal mode already renders `terminal.window_bar: "Colorful"`).
+- Audit `mode: "card"` intro/outro and chapter slates: keep un-narrated durations within `1.8–3.0 s`, match the `frame` preset for cohesive colour flow, and trim multi-sentence text walls down to a concise title and brief subtitle.
 - Keep scene transitions concise (`0.35–0.6 s`) and stylistically uniform.
 
 ### 3. Zoom & Highlight Framing
