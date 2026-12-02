@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>demo-builder — Deterministic product demos from JSON storyboards</title>
+  <meta name="description" content="A vendor-agnostic Agent Skill, stdio MCP server, and CLI for recording studio-polished browser, terminal, and pure-ffmpeg title-card product demo videos from declarative JSON storyboards.">
+  <meta property="og:title" content="demo-builder — Deterministic Product Demos from JSON Storyboards">
+  <meta property="og:description" content="Browser (Playwright), terminal (vhs), and pure-ffmpeg title cards with ray.so gradient framing, xfade transitions, PiP overlays, synced captions, and optional fal.ai narration.">
+  <meta property="og:image" content="assets/banner.jpg">
+  <meta name="theme-color" content="#11111b">
+  <link rel="icon" type="image/png" href="assets/mascot.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header" id="site-header">
+    <nav class="nav container" aria-label="Primary">
+      <a class="brand" href="#top">
+        <img class="brand-icon" src="assets/mascot.png" alt="demo-builder director groundhog mascot">
+        <span class="brand-name">demo-builder</span>
+      </a>
+      <div class="nav-links">
+        <a href="#demo">Demo</a>
+        <a href="#modes">Modes</a>
+        <a href="#pipeline">Pipeline</a>
+        <a href="#mcp">MCP &amp; CLI</a>
+        <a href="#install">Install</a>
+        <a href="https://groundhog.davebarton.cc/" target="_blank" rel="noopener">groundhog ↗</a>
+        <a href="https://agency.davebarton.cc/" target="_blank" rel="noopener">groundhog-agency ↗</a>
+        <a class="btn btn-ghost nav-cta" href="https://github.com/gofastercloud/demo-builder" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 class="hero-title">
+            Studio-grade product demos.<br>
+            <span class="accent-text">Straight from JSON storyboards.</span>
+          </h1>
+          <p class="hero-sub">
+            A reusable, vendor-agnostic Agent Skill, zero-dependency stdio MCP server, and CLI for
+            <strong>Claude Code</strong>, <strong>Antigravity</strong>, and <strong>Codex</strong>. Record
+            deterministic browser walkthroughs, <code>vhs</code> terminal sessions, and pure-<code>ffmpeg</code>
+            title cards into web-optimised <code>MP4</code>, <code>WebM</code>, poster <code>PNG</code>, and
+            synced captions — all rendered locally.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#demo">Watch the Demo</a>
+            <a class="btn btn-secondary" href="#install">Install &amp; Prerequisites</a>
+          </div>
+
+          <div class="runtime-switcher" aria-label="Select install runtime">
+            <div class="runtime-tabs" role="tablist" aria-label="Install runtime">
+              <button class="runtime-tab" role="tab" id="rt-claude" aria-selected="true" data-runtime="claude" type="button">Claude Code</button>
+              <button class="runtime-tab" role="tab" id="rt-antigravity" aria-selected="false" tabindex="-1" data-runtime="antigravity" type="button">Antigravity</button>
+              <button class="runtime-tab" role="tab" id="rt-codex" aria-selected="false" tabindex="-1" data-runtime="codex" type="button">Codex</button>
+              <button class="runtime-tab" role="tab" id="rt-cli" aria-selected="false" tabindex="-1" data-runtime="cli" type="button">CLI / uvx</button>
+            </div>
+            <div class="install-bar">
+              <span class="prompt-chevron" aria-hidden="true">&gt;</span>
+              <code id="hero-cmd">claude plugin add https://github.com/gofastercloud/demo-builder</code>
+              <button class="copy-btn" type="button" data-copy-target="hero-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <p class="runtime-hint" id="hero-cmd-hint">Installs the skill + <code>demo-builder-mcp</code> server into Claude Code.</p>
+          </div>
+        </div>
+
+        <figure class="hero-media">
+          <img src="assets/mascot.png" alt="Director groundhog in a beret holding a Catppuccin clapperboard at a studio desk" class="hero-logo">
+          <figcaption class="hero-caption">
+            <code>Playwright</code> · <code>vhs</code> · <code>ffmpeg</code> · <code>demo-builder-mcp</code>
+          </figcaption>
+        </figure>
+      </div>
+
+      <div class="container">
+        <dl class="hero-ledger" aria-label="Project highlights">
+          <div class="ledger-item">
+            <dt>Runtime dependencies</dt>
+            <dd><strong>0</strong> · Python 3.12+ stdlib core</dd>
+          </div>
+          <div class="ledger-item">
+            <dt>Recording modes</dt>
+            <dd><strong>3</strong> · Browser · Terminal · Cards</dd>
+          </div>
+          <div class="ledger-item">
+            <dt>Agent runtimes</dt>
+            <dd><strong>3+</strong> · Claude Code · Antigravity · Codex</dd>
+          </div>
+          <div class="ledger-item">
+            <dt>Rendering</dt>
+            <dd><strong>100%</strong> local · <code>fal.ai</code> audio optional</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- Live Demo Showcase -->
+    <section class="section container reveal" id="demo">
+      <div class="section-head">
+        <h2>See a multi-scene storyboard in action</h2>
+        <p>
+          One declarative JSON file drives intro title cards, terminal recordings, browser walkthroughs with
+          Picture-in-Picture overlays, synced WebVTT captions, and optional ducked narration.
+        </p>
+      </div>
+
+      <div class="demo-tabs" role="tablist" aria-label="Demo showcase views">
+        <button class="demo-tab" role="tab" id="tab-showcase" aria-controls="panel-showcase" aria-selected="true" type="button">
+          01 · Rendered Showcase
+        </button>
+        <button class="demo-tab" role="tab" id="tab-storyboard" aria-controls="panel-storyboard" aria-selected="false" tabindex="-1" type="button">
+          02 · Storyboard JSON
+        </button>
+      </div>
+
+      <div class="demo-panel" role="tabpanel" id="panel-showcase" aria-labelledby="tab-showcase">
+        <div class="demo-stage" id="demo-stage">
+          <video id="showcase-video" controls playsinline preload="metadata" poster="assets/demos/demo-builder-showcase.png" aria-label="demo-builder multi-scene product showcase video" aria-hidden="true" tabindex="-1">
+            <source src="assets/demos/demo-builder-showcase.webm" type="video/webm">
+            <source src="assets/demos/demo-builder-showcase.mp4" type="video/mp4">
+            <track kind="captions" src="assets/demos/demo-builder-showcase.vtt" srclang="en" label="English" default>
+          </video>
+
+          <figure class="demo-fallback" id="demo-fallback">
+            <img src="assets/banner.jpg" alt="Director groundhog recording a Catppuccin browser and terminal demo with audio waveform">
+            <figcaption class="demo-fallback-bar">
+              <div>
+                <span class="mono-index">PREVIEW STILL · READY FOR RENDER</span>
+                <p>Drop <code>assets/demos/demo-builder-showcase.{webm,mp4,png,vtt}</code> here to activate inline playback with synced captions.</p>
+              </div>
+              <button class="btn btn-secondary demo-inspect-btn" type="button" data-activate-tab="tab-storyboard">Inspect Storyboard JSON</button>
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="demo-meta">
+          <div>
+            <h3>Multi-scene showcase: Title Card → Terminal → Browser + PiP</h3>
+            <p>
+              Composited locally with Catppuccin gradient framing, smooth <code>xfade</code> transitions,
+              WebVTT caption sidecars, and deterministic SHA-256 audio caching.
+            </p>
+          </div>
+          <code>demo-builder record storyboard.json --out-dir docs/assets/demos</code>
+        </div>
+      </div>
+
+      <div class="demo-panel" role="tabpanel" id="panel-storyboard" aria-labelledby="tab-storyboard" hidden>
+        <div class="code-head">
+          <span>storyboard.json · 3-scene Catppuccin showcase</span>
+          <button class="copy-btn" type="button" data-copy-target="storyboard-json">Copy JSON</button>
+        </div>
+        <pre class="storyboard-pre"><code id="storyboard-json">{
+  "name": "demo-builder-showcase",
+  "frame": { "preset": "catppuccin", "window_bar": true },
+  "music": { "prompt": "warm minimal synth underscore, no vocals", "volume": 0.16 },
+  "scenes": [
+    {
+      "mode": "card",
+      "eyebrow": "DEMO-BUILDER",
+      "title": "Deterministic Product Demos",
+      "subtitle": "Browser · Terminal · Pure-ffmpeg Cards",
+      "duration": 2.4,
+      "transition": { "type": "fade", "duration": 0.4 }
+    },
+    {
+      "mode": "terminal",
+      "terminal": {
+        "theme": "Catppuccin Mocha",
+        "window_bar": null,
+        "cadence": "brisk"
+      },
+      "steps": [
+        {
+          "action": "type",
+          "text": "demo-builder doctor",
+          "enter": true,
+          "narrate": "Validate your storyboard and inspect presets offline."
+        },
+        { "action": "pause", "ms": 1200 },
+        { "action": "type", "text": "demo-builder validate storyboard.json", "enter": true },
+        { "action": "pause", "ms": 1400 }
+      ],
+      "transition": { "type": "slideleft", "duration": 0.45 }
+    },
+    {
+      "mode": "browser",
+      "steps": [
+        { "action": "goto", "url": "http://127.0.0.1:4173", "wait_until": "networkidle" },
+        {
+          "action": "click",
+          "selector": "#tab-storyboard",
+          "narrate": "Record crisp UI flows with animated cursor, zoom, and synced captions.",
+          "zoom": { "selector": "#tab-storyboard", "scale": 1.15, "duration_ms": 1400 }
+        },
+        { "action": "pause", "ms": 1400 }
+      ],
+      "pip": {
+        "mode": "terminal",
+        "corner": "bottom-right",
+        "scale": 0.3,
+        "terminal": { "theme": "Catppuccin Mocha", "window_bar": null, "cadence": "brisk" },
+        "steps": [
+          { "action": "type", "text": "demo-builder presets", "enter": true, "after_ms": 1200 }
+        ]
+      }
+    }
+  ]
+}</code></pre>
+      </div>
+    </section>
+
+    <!-- Three Recording Modes -->
+    <section class="section container reveal" id="modes">
+      <div class="section-head">
+        <h2>Three deterministic recording modes</h2>
+        <p>
+          Mix and match scenes inside one storyboard, or run a single mode standalone. Every output lands as
+          web-optimised H.264 <code>MP4</code>, VP9 <code>WebM</code>, and a crisp poster <code>PNG</code>.
+        </p>
+      </div>
+
+      <div class="modes-grid">
+        <article class="mode-cell">
+          <span class="mono-index">01 · BROWSER</span>
+          <h3>Playwright Chromium + animated cursor</h3>
+          <p>
+            Drives real pages deterministically with smooth Bezier cursor motion, click ripples, synced camera
+            zooms, and spotlight/callout highlights. Never fight flaky screen recordings or manual mouse
+            wobble again.
+          </p>
+          <div class="cell-foot"><code>mode: "browser"</code> · <code>zoom</code> · <code>callout</code></div>
+        </article>
+
+        <article class="mode-cell">
+          <span class="mono-index">02 · TERMINAL</span>
+          <h3>Charmbracelet <code>vhs</code> + typing cadences</h3>
+          <p>
+            Compiles declarative terminal steps into reproducible <code>.tape</code> scripts with Catppuccin
+            Mocha defaults, optional <code>--keep-tape</code> export, and four realistic typing cadences:
+            <code>smooth</code>, <code>brisk</code>, <code>human</code>, and <code>typewriter</code>.
+          </p>
+          <div class="cell-foot"><code>mode: "terminal"</code> · <code>cadence</code> · <code>--keep-tape</code></div>
+        </article>
+
+        <article class="mode-cell">
+          <span class="mono-index">03 · PURE-FFMPEG CARDS</span>
+          <h3><code>ray.so</code> gradients, <code>xfade</code> &amp; PiP</h3>
+          <p>
+            Renders crisp intro, chapter, and outro title cards directly in <code>ffmpeg</code> — no headless
+            browser required. Wraps scenes in <code>catppuccin</code>, <code>midnight</code>,
+            <code>sunset</code>, or <code>aurora</code> frames with multi-scene <code>xfade</code> transitions
+            and Picture-in-Picture (<code>pip</code>) overlays.
+          </p>
+          <div class="cell-foot"><code>mode: "card"</code> · <code>xfade</code> · <code>pip</code></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 2-Pass Creative Pipeline -->
+    <section class="section container reveal" id="pipeline">
+      <div class="section-head">
+        <h2>Two-pass creative workflow</h2>
+        <p>
+          Good demos are edited, not dumped. <code>demo-builder</code> separates drafting from pacing review
+          and keeps audio synthesis completely decoupled from local rendering.
+        </p>
+      </div>
+
+      <ol class="pipeline-grid">
+        <li class="pipeline-step">
+          <span class="mono-index">PASS 01 · WRITER</span>
+          <h3>Draft the storyboard</h3>
+          <p>
+            Turns a feature brief or release note into a tight hook → build → payoff storyboard JSON using
+            <code>references/personae/writer.md</code> (or MCP prompt <code>writer-pass</code>).
+          </p>
+        </li>
+
+        <li class="pipeline-step">
+          <span class="mono-index">PASS 02 · EDITOR</span>
+          <h3>Audit pacing &amp; framing</h3>
+          <p>
+            Applies <code>references/personae/editor.md</code> (MCP prompt <code>editor-pass</code>) to trim
+            dead air, tighten zoom framing, verify caption line wrapping, and check poster clarity.
+          </p>
+        </li>
+
+        <li class="pipeline-step">
+          <span class="mono-index">PASS 03 · OPTIONAL AUDIO</span>
+          <h3><code>fal.ai</code> MCP, BYO, or silent</h3>
+          <p>
+            Run <code>plan-media</code> to generate a SHA-256 clip manifest. Synthesise narration and
+            sidechain-ducked music via <code>fal.ai</code> OAuth MCP, drop local <code>.wav</code>/<code>.mp3</code>
+            files into the cache, or skip audio completely.
+          </p>
+        </li>
+
+        <li class="pipeline-step">
+          <span class="mono-index">PASS 04 · RENDER &amp; CAPTIONS</span>
+          <h3>Composite locally</h3>
+          <p>
+            Renders framed <code>MP4</code>, <code>WebM</code>, poster <code>PNG</code>, and synced
+            <code>.vtt</code>/<code>.srt</code> caption sidecars (with optional <code>--burn-captions</code>)
+            strictly on your machine.
+          </p>
+        </li>
+      </ol>
+    </section>
+
+    <!-- MCP Tools & CLI Reference -->
+    <section class="section container reveal" id="mcp">
+      <div class="section-head">
+        <h2>MCP server &amp; standalone CLI</h2>
+        <p>
+          Use the zero-dependency stdio MCP server (<code>demo-builder-mcp</code>) inside any MCP-capable
+          agent, or call the <code>demo-builder</code> CLI directly in scripts and CI.
+        </p>
+      </div>
+
+      <div class="ref-tabs" role="tablist" aria-label="Reference mode">
+        <button class="demo-tab ref-tab" role="tab" id="tab-mcp" aria-controls="panel-mcp" aria-selected="true" type="button">
+          MCP Server (demo-builder-mcp)
+        </button>
+        <button class="demo-tab ref-tab" role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="false" tabindex="-1" type="button">
+          CLI (demo-builder)
+        </button>
+      </div>
+
+      <div class="ref-panel" role="tabpanel" id="panel-mcp" aria-labelledby="tab-mcp">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Surface</th>
+                <th scope="col">Name / URI</th>
+                <th scope="col">Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Tool</th>
+                <td><code>check_prerequisites</code></td>
+                <td>Inspects local <code>ffmpeg</code> (with <code>drawtext</code>), <code>ffprobe</code>, <code>vhs</code>, Playwright Chromium, and optional <code>fal.ai</code> MCP.</td>
+              </tr>
+              <tr>
+                <th scope="row">Tool</th>
+                <td><code>validate_storyboard</code></td>
+                <td>Validates an inline storyboard JSON object or file path offline before spending render time.</td>
+              </tr>
+              <tr>
+                <th scope="row">Tool</th>
+                <td><code>list_presets</code></td>
+                <td>Returns frame presets, scene <code>xfade</code> transitions, PiP corners, terminal cadences, and narration defaults.</td>
+              </tr>
+              <tr>
+                <th scope="row">Tool</th>
+                <td><code>plan_media</code></td>
+                <td>Builds the deterministic SHA-256 media synthesis manifest for optional narration and ducked background music.</td>
+              </tr>
+              <tr>
+                <th scope="row">Tool</th>
+                <td><code>render_demo</code></td>
+                <td>Renders <code>MP4</code>, <code>WebM</code>, poster <code>PNG</code>, and captions with live progress notifications and optional inline poster image.</td>
+              </tr>
+              <tr>
+                <th scope="row">Resources</th>
+                <td><code>demo-builder://schema</code><br><code>demo-builder://personae/{writer,editor}</code></td>
+                <td>Complete storyboard JSON schema reference plus the Writer and Editor creative persona rubrics.</td>
+              </tr>
+              <tr>
+                <th scope="row">Prompts</th>
+                <td><code>writer-pass</code> · <code>editor-pass</code></td>
+                <td>One-shot MCP prompt templates for drafting a storyboard from a brief and auditing pacing before render.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="ref-panel" role="tabpanel" id="panel-cli" aria-labelledby="tab-cli" hidden>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Command</th>
+                <th scope="col">Usage</th>
+                <th scope="col">What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>doctor</code></th>
+                <td><code>demo-builder doctor [--json]</code></td>
+                <td>Checks local binaries, Playwright Chromium, and reports per-mode readiness with OS install hints.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>validate</code></th>
+                <td><code>demo-builder validate storyboard.json</code></td>
+                <td>Validates scenes, frame presets, transitions, card config, and terminal cadence offline.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>presets</code></th>
+                <td><code>demo-builder presets [--json]</code></td>
+                <td>Prints built-in <code>ray.so</code> gradient presets, transitions, PiP corners, and typing cadences.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>plan-media</code></th>
+                <td><code>demo-builder plan-media storyboard.json --out-dir out</code></td>
+                <td>Prints the SHA-256 narration and music clip cache manifest as JSON.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>record</code></th>
+                <td><code>demo-builder record storyboard.json --out-dir out</code></td>
+                <td>Records browser, terminal, or card scenes and composites framed <code>MP4</code>, <code>WebM</code>, poster, and captions.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install & Prerequisites -->
+    <section class="section container reveal" id="install">
+      <div class="section-head">
+        <h2>Install anywhere, verify in one command</h2>
+        <p>
+          Install as a native plugin or Agent Skill across Claude Code, Antigravity, and Codex, or run the
+          CLI and MCP server directly via <code>uvx</code>.
+        </p>
+      </div>
+
+      <div class="install-grid">
+        <div class="code-block">
+          <div class="code-head">
+            <span>Claude Code (Plugin + MCP)</span>
+            <button class="copy-btn" type="button" data-copy-target="cmd-claude">Copy</button>
+          </div>
+          <pre><code id="cmd-claude">claude plugin add https://github.com/gofastercloud/demo-builder</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-head">
+            <span>Antigravity (Skill + MCP)</span>
+            <button class="copy-btn" type="button" data-copy-target="cmd-antigravity">Copy</button>
+          </div>
+          <pre><code id="cmd-antigravity">git clone https://github.com/gofastercloud/demo-builder.git ~/.gemini/config/skills/demo-builder
+uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder doctor</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-head">
+            <span>Codex (Skill + MCP)</span>
+            <button class="copy-btn" type="button" data-copy-target="cmd-codex">Copy</button>
+          </div>
+          <pre><code id="cmd-codex">git clone https://github.com/gofastercloud/demo-builder.git ~/.codex/skills/demo-builder
+codex mcp add demo-builder -- uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder-mcp</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-head">
+            <span>Standalone CLI / uvx</span>
+            <button class="copy-btn" type="button" data-copy-target="cmd-uvx">Copy</button>
+          </div>
+          <pre><code id="cmd-uvx">uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder doctor
+uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder record storyboard.json --out-dir ./out</code></pre>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>Prerequisites via <code>demo-builder doctor</code>:</strong>
+        <code>ffmpeg</code> (built with <code>drawtext</code>) and <code>ffprobe</code> are required for all
+        modes. Add <code>vhs</code> for terminal mode (<code>brew install vhs</code>) and
+        <code>playwright install chromium</code> for browser mode. <code>fal.ai</code> OAuth MCP is completely
+        optional — BYO audio and silent demos work offline out of the box.
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <p>
+      <strong>demo-builder</strong> · MIT Licence · Sibling to
+      <a href="https://groundhog.davebarton.cc/" target="_blank" rel="noopener">groundhog</a> &amp;
+      <a href="https://agency.davebarton.cc/" target="_blank" rel="noopener">groundhog-agency</a>.
+    </p>
+    <p class="footer-links">
+      <a href="https://groundhog.davebarton.cc/" target="_blank" rel="noopener">groundhog ↗</a>
+      <a href="https://agency.davebarton.cc/" target="_blank" rel="noopener">groundhog-agency ↗</a>
+      <a href="https://github.com/gofastercloud/demo-builder" target="_blank" rel="noopener">GitHub ↗</a>
+    </p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
