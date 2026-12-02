@@ -17,7 +17,7 @@ Turns a declarative JSON storyboard into crisp, studio-polished product demo vid
 
 ## MCP Tools (Primary Workflow)
 
-When the `demo-builder` MCP server is connected (configured via `mcp_config.json` using `uvx --from demo-builder demo-builder-mcp`), prefer these tools directly:
+When the `demo-builder` MCP server is connected (configured via `mcp_config.json` using `uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder-mcp`), prefer these tools directly:
 
 1. **`check_prerequisites`** — Inspect local `ffmpeg` (including `drawtext`/`libfreetype`), `ffprobe`, `vhs`, and Playwright Chromium availability with OS-specific install hints. Marks `fal.ai` MCP as optional.
 2. **`list_presets`** — Return available `ray.so`-style frame presets, `xfade` scene transitions, PiP corners, terminal typing cadences, narration defaults, and title-card defaults.

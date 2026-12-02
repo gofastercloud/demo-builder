@@ -257,7 +257,12 @@ def test_mcp_config_uses_shared_mcp_config_json() -> None:
     server = servers.get("demo-builder")
     assert isinstance(server, dict), "Expected demo-builder server in mcp_config.json"
     assert server["command"] == "uvx"
-    assert server["args"] == ["--from", "demo-builder", "demo-builder-mcp"]
+    expected_args = ["--from", "git+https://github.com/gofastercloud/demo-builder", "demo-builder-mcp"]
+    assert server["args"] == expected_args
+
+    usage_text = (ROOT / "USAGE.md").read_text(encoding="utf-8")
+    assert '"--from", "git+https://github.com/gofastercloud/demo-builder", "demo-builder-mcp"' in usage_text
+    assert '"--from", "demo-builder"' not in usage_text
 
 
 def test_skill_copies_and_bundled_references_are_in_sync() -> None:
@@ -290,6 +295,7 @@ def test_skill_is_vendor_agnostic_and_leads_with_mcp_tools() -> None:
             "mcp_config.json",
             "demo-builder",
             "scripts/record_demo.py",
+            "uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder-mcp",
             "uvx --from . demo-builder-mcp",
             "Claude Code",
             "Codex",
@@ -301,6 +307,7 @@ def test_skill_is_vendor_agnostic_and_leads_with_mcp_tools() -> None:
         ):
             assert token in text, f"Expected {token!r} in {skill_path}"
         assert ".mcp.json" not in text, f"Unexpected protected .mcp.json reference in {skill_path}"
+        assert "uvx --from demo-builder" not in text, f"Stale PyPI --from demo-builder in {skill_path}"
 
         # MCP tools should be introduced before the CLI fallback section
         mcp_pos = text.index("check_prerequisites")
