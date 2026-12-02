@@ -81,10 +81,12 @@ class _FakePage:
         return _FakeLocator(self.boxes[selector])
 
 
-def _make_fake_ffmpeg(calls: list[list[str]]) -> Any:
+def _make_fake_ffmpeg(calls: list[list[str]], *, duration: float = 10.0) -> Any:
     """Return a subprocess.run fake that records ffmpeg/vhs calls and creates dummy outputs."""
 
     def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "ffprobe":
+            return subprocess.CompletedProcess(cmd, 0, f"{duration}\n", "")
         if cmd[0] == "vhs":
             tape_path = Path(cmd[1])
             stem = tape_path.stem
@@ -606,3 +608,153 @@ class TestRealFfmpegWowSmoke:
         assert (out_dir / "smoke-multi.mp4").is_file()
         assert (out_dir / "smoke-multi.mp4").stat().st_size > 0
         assert (out_dir / "smoke-multi.png").is_file()
+
+
+class TestPosterTimeDefaultsAndClamping:
+    """Verify browser 4.0s default poster_time and duration clamping behaviour."""
+
+    def test_browser_storyboard_defaults_poster_time_to_four_seconds(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec: dict[str, Any] = {
+            "name": "browser-default-poster",
+            "mode": "browser",
+            "steps": [{"action": "pause", "ms": 5000}],
+        }
+        storyboard = tmp_path / "story.json"
+        storyboard.write_text(json.dumps(spec), encoding="utf-8")
+        out_dir = tmp_path / "out"
+
+        def fake_browser(_spec: dict[str, Any], raw_dir: Path, **_kwargs: Any) -> Path:
+            raw = raw_dir / "raw.webm"
+            raw.write_bytes(b"WEBM")
+            return raw
+
+        ffmpeg_calls: list[list[str]] = []
+        monkeypatch.setattr(record_demo, "_record_browser", fake_browser)
+        monkeypatch.setattr(record_demo.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+        monkeypatch.setattr(record_demo.subprocess, "run", _make_fake_ffmpeg(ffmpeg_calls, duration=10.0))
+
+        rc = record_demo.main([str(storyboard), "--out-dir", str(out_dir), "--no-webm"])
+        assert rc == 0
+
+        poster_cmd = ffmpeg_calls[-1]
+        assert float(poster_cmd[poster_cmd.index("-ss") + 1]) == pytest.approx(4.0)
+
+    def test_multi_scene_with_browser_scene_defaults_poster_time_to_four_seconds(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec: dict[str, Any] = {
+            "name": "mixed-browser-reel",
+            "scenes": [
+                {"name": "intro", "mode": "card", "title": "Intro", "duration": 2.0},
+                {
+                    "name": "app",
+                    "mode": "browser",
+                    "transition": {"type": "fade", "duration": 0.5},
+                    "steps": [{"action": "pause", "ms": 3000}],
+                },
+            ],
+        }
+        storyboard = tmp_path / "mixed.json"
+        storyboard.write_text(json.dumps(spec), encoding="utf-8")
+        out_dir = tmp_path / "out"
+
+        def fake_browser(_spec: dict[str, Any], raw_dir: Path, **_kwargs: Any) -> Path:
+            raw = raw_dir / "app.raw.webm"
+            raw.write_bytes(b"WEBM")
+            return raw
+
+        ffmpeg_calls: list[list[str]] = []
+        monkeypatch.setattr(record_demo, "_record_browser", fake_browser)
+        monkeypatch.setattr(record_demo.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+        monkeypatch.setattr(record_demo.subprocess, "run", _make_fake_ffmpeg(ffmpeg_calls, duration=10.0))
+
+        rc = record_demo.main([str(storyboard), "--out-dir", str(out_dir), "--no-webm"])
+        assert rc == 0
+
+        poster_cmd = ffmpeg_calls[-1]
+        assert float(poster_cmd[poster_cmd.index("-ss") + 1]) == pytest.approx(4.0)
+
+    @pytest.mark.parametrize(("duration", "expected_ss"), [(1.2, 1.1), (0.05, 0.0)])
+    def test_short_browser_clip_clamps_auto_poster_time(
+        self,
+        duration: float,
+        expected_ss: float,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec: dict[str, Any] = {
+            "name": "short-browser",
+            "mode": "browser",
+            "steps": [{"action": "pause", "ms": 200}],
+        }
+        storyboard = tmp_path / "short_browser.json"
+        storyboard.write_text(json.dumps(spec), encoding="utf-8")
+        out_dir = tmp_path / "out"
+
+        def fake_browser(_spec: dict[str, Any], raw_dir: Path, **_kwargs: Any) -> Path:
+            raw = raw_dir / "raw.webm"
+            raw.write_bytes(b"WEBM")
+            return raw
+
+        ffmpeg_calls: list[list[str]] = []
+        monkeypatch.setattr(record_demo, "_record_browser", fake_browser)
+        monkeypatch.setattr(record_demo.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+        monkeypatch.setattr(record_demo.subprocess, "run", _make_fake_ffmpeg(ffmpeg_calls, duration=duration))
+
+        rc = record_demo.main([str(storyboard), "--out-dir", str(out_dir), "--no-webm"])
+        assert rc == 0
+
+        poster_cmd = ffmpeg_calls[-1]
+        assert float(poster_cmd[poster_cmd.index("-ss") + 1]) == pytest.approx(expected_ss)
+
+    @pytest.mark.parametrize(
+        ("spec_poster", "cli_args", "duration", "expected_ss"),
+        [
+            (2.2, [], 10.0, 2.2),
+            (2.2, ["--poster-time", "0.9"], 10.0, 0.9),
+            (12.0, [], 2.5, 2.4),
+            (2.2, ["--poster-time", "8.0"], 2.5, 2.4),
+            (None, ["--poster-time", "-1.0"], 2.5, 0.0),
+        ],
+    )
+    def test_explicit_spec_and_cli_poster_time_honoured_and_clamped(
+        self,
+        spec_poster: float | None,
+        cli_args: list[str],
+        duration: float,
+        expected_ss: float,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec: dict[str, Any] = {
+            "name": "explicit-poster",
+            "mode": "browser",
+            "steps": [{"action": "pause", "ms": 300}],
+        }
+        if spec_poster is not None:
+            spec["poster_time"] = spec_poster
+        storyboard = tmp_path / "explicit.json"
+        storyboard.write_text(json.dumps(spec), encoding="utf-8")
+        out_dir = tmp_path / "out"
+
+        def fake_browser(_spec: dict[str, Any], raw_dir: Path, **_kwargs: Any) -> Path:
+            raw = raw_dir / "raw.webm"
+            raw.write_bytes(b"WEBM")
+            return raw
+
+        ffmpeg_calls: list[list[str]] = []
+        monkeypatch.setattr(record_demo, "_record_browser", fake_browser)
+        monkeypatch.setattr(record_demo.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+        monkeypatch.setattr(record_demo.subprocess, "run", _make_fake_ffmpeg(ffmpeg_calls, duration=duration))
+
+        rc = record_demo.main([str(storyboard), "--out-dir", str(out_dir), "--no-webm", *cli_args])
+        assert rc == 0
+
+        poster_cmd = ffmpeg_calls[-1]
+        assert float(poster_cmd[poster_cmd.index("-ss") + 1]) == pytest.approx(expected_ss)

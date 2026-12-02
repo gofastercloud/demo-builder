@@ -40,10 +40,12 @@ def _write_tiny_png(path: Path, width: int = 8, height: int = 8) -> Path:
     return path
 
 
-def _make_fake_ffmpeg(calls: list[list[str]]) -> Any:
+def _make_fake_ffmpeg(calls: list[list[str]], *, duration: float = 10.0) -> Any:
     """Return a subprocess.run fake that records ffmpeg/vhs calls and creates dummy outputs."""
 
     def _fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "ffprobe":
+            return subprocess.CompletedProcess(cmd, 0, f"{duration}\n", "")
         if cmd[0] == "vhs":
             tape_path = Path(cmd[1])
             stem = tape_path.stem
@@ -744,3 +746,109 @@ class TestRealFfmpegCardSmoke:
             )
             # 160x90 + 2*16px padding => 192x122 (must not be double-framed to 224x154)
             assert probe.stdout.strip() == "192x122"
+
+
+class TestCardPosterClampingAndFallback:
+    """Verify poster_time clamping on short clips and 0.0s retry when no poster is produced."""
+
+    def test_short_card_clamps_poster_time_to_duration_minus_tenth(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec: dict[str, Any] = {
+            "name": "short-card",
+            "mode": "card",
+            "title": "Quick",
+            "duration": 0.8,
+        }
+        storyboard = tmp_path / "short.json"
+        storyboard.write_text(json.dumps(spec), encoding="utf-8")
+        out_dir = tmp_path / "out"
+
+        ffmpeg_calls: list[list[str]] = []
+        monkeypatch.setattr(record_demo.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+        monkeypatch.setattr(record_demo.subprocess, "run", _make_fake_ffmpeg(ffmpeg_calls, duration=0.8))
+
+        rc = record_demo.main([str(storyboard), "--out-dir", str(out_dir), "--no-webm"])
+        assert rc == 0
+
+        poster_cmd = ffmpeg_calls[-1]
+        ss_val = float(poster_cmd[poster_cmd.index("-ss") + 1])
+        assert ss_val == pytest.approx(0.7)
+
+    def test_multi_scene_card_and_terminal_keeps_non_browser_default_poster_time(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec: dict[str, Any] = {
+            "name": "non-browser-reel",
+            "scenes": [
+                {"name": "intro", "mode": "card", "title": "Intro", "duration": 2.0},
+                {
+                    "name": "cli",
+                    "mode": "terminal",
+                    "transition": {"type": "fade", "duration": 0.5},
+                    "steps": [{"action": "type", "text": "echo ok", "enter": True}],
+                },
+            ],
+        }
+        storyboard = tmp_path / "non_browser.json"
+        storyboard.write_text(json.dumps(spec), encoding="utf-8")
+        out_dir = tmp_path / "out"
+
+        ffmpeg_calls: list[list[str]] = []
+        monkeypatch.setattr(record_demo.shutil, "which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(record_demo.subprocess, "run", _make_fake_ffmpeg(ffmpeg_calls, duration=10.0))
+
+        rc = record_demo.main([str(storyboard), "--out-dir", str(out_dir), "--no-webm"])
+        assert rc == 0
+
+        poster_cmd = ffmpeg_calls[-1]
+        ss_val = float(poster_cmd[poster_cmd.index("-ss") + 1])
+        assert ss_val == pytest.approx(1.5)
+
+    def test_transcode_retries_poster_at_zero_when_ffmpeg_produces_no_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        raw_video = tmp_path / "raw.mp4"
+        raw_video.write_bytes(b"RAW")
+        out_dir = tmp_path / "out"
+
+        ffmpeg_calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if cmd[0] == "ffprobe":
+                return subprocess.CompletedProcess(cmd, 0, "2.0\n", "")
+            if cmd[0] == "ffmpeg":
+                ffmpeg_calls.append(list(cmd))
+                out_file = Path(cmd[-1])
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                # Simulate ffmpeg producing no poster file on non-zero seek, succeeding at 0.0
+                if out_file.suffix == ".png" and float(cmd[cmd.index("-ss") + 1]) > 0.0:
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                out_file.write_bytes(b"PNG_OR_MP4" * 16)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        monkeypatch.setattr(record_demo.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+        monkeypatch.setattr(record_demo.subprocess, "run", fake_run)
+
+        record_demo._transcode(
+            raw_video,
+            out_dir,
+            "retry-demo",
+            fps=30,
+            crf=22,
+            poster_time=1.5,
+            webm=False,
+        )
+
+        poster_cmds = [c for c in ffmpeg_calls if Path(c[-1]).suffix == ".png"]
+        assert len(poster_cmds) == 2
+        assert float(poster_cmds[0][poster_cmds[0].index("-ss") + 1]) == pytest.approx(1.5)
+        assert float(poster_cmds[1][poster_cmds[1].index("-ss") + 1]) == pytest.approx(0.0)
+        assert (out_dir / "retry-demo.png").is_file()
