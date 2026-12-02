@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import sys
+import tomllib
+from pathlib import Path
 from typing import Any
+
+_FAL_MCP_CONFIG_PATHS: tuple[tuple[str, ...], ...] = (
+    (".gemini", "antigravity", "mcp_config.json"),
+    (".claude.json",),
+    (".claude", "mcp.json"),
+    (".codex", "config.toml"),
+)
 
 _PLAYWRIGHT_PROBE_CODE = (
     "from pathlib import Path; "
@@ -84,6 +95,7 @@ def _check_ffmpeg(platform: str) -> dict[str, Any]:
             "status": "missing",
             "ok": False,
             "required": True,
+            "available": False,
             "path": None,
             "version": None,
             "drawtext": False,
@@ -104,6 +116,7 @@ def _check_ffmpeg(platform: str) -> dict[str, Any]:
             "status": "warn",
             "ok": True,
             "required": True,
+            "available": True,
             "path": path,
             "version": version,
             "drawtext": False,
@@ -118,6 +131,7 @@ def _check_ffmpeg(platform: str) -> dict[str, Any]:
         "status": "ok",
         "ok": True,
         "required": True,
+        "available": True,
         "path": path,
         "version": version,
         "drawtext": True,
@@ -133,6 +147,7 @@ def _check_ffprobe(platform: str) -> dict[str, Any]:
             "status": "missing",
             "ok": False,
             "required": True,
+            "available": False,
             "path": None,
             "version": None,
             "message": "ffprobe not found on PATH (required for media duration probing).",
@@ -145,6 +160,7 @@ def _check_ffprobe(platform: str) -> dict[str, Any]:
         "status": "ok",
         "ok": True,
         "required": True,
+        "available": True,
         "path": path,
         "version": _first_line(version_out),
         "message": "ffprobe found.",
@@ -157,8 +173,10 @@ def _check_vhs(platform: str) -> dict[str, Any]:
     if not path:
         return {
             "status": "missing",
-            "ok": False,
+            "ok": True,
             "required": False,
+            "optional": True,
+            "available": False,
             "path": None,
             "version": None,
             "message": "vhs not found on PATH (optional; required for terminal demos).",
@@ -171,6 +189,8 @@ def _check_vhs(platform: str) -> dict[str, Any]:
         "status": "ok",
         "ok": True,
         "required": False,
+        "optional": True,
+        "available": True,
         "path": path,
         "version": _first_line(version_out),
         "message": "vhs found.",
@@ -186,6 +206,8 @@ def _check_playwright_chromium(platform: str) -> dict[str, Any]:
             "status": "ok",
             "ok": True,
             "required": False,
+            "optional": True,
+            "available": True,
             "path": chrome_path,
             "message": "Playwright Chromium is installed and ready.",
             "hint": None,
@@ -193,20 +215,108 @@ def _check_playwright_chromium(platform: str) -> dict[str, Any]:
 
     return {
         "status": "missing",
-        "ok": False,
+        "ok": True,
         "required": False,
+        "optional": True,
+        "available": False,
         "path": None,
         "message": "Playwright Chromium not available (optional; required for browser demos).",
         "hint": _install_hint("playwright_chromium", platform),
     }
 
 
+def _is_fal_server_name(name: str) -> bool:
+    norm = name.strip().lower().replace("_", "-").replace(".", "-")
+    return norm == "fal" or norm == "fal-ai" or norm.startswith("fal-") or norm.endswith("-fal")
+
+
+def _entry_mentions_fal(entry: dict[str, Any]) -> bool:
+    env = entry.get("env")
+    if isinstance(env, dict) and str(env.get("FAL_KEY", "")).strip():
+        return True
+    args = entry.get("args")
+    candidates = [entry.get("url"), entry.get("command")]
+    if isinstance(args, list):
+        candidates.extend(args)
+    return any(
+        isinstance(val, str) and ("fal.ai" in val.lower() or "fal-ai" in val.lower()) for val in candidates
+    )
+
+
+def _servers_dict_has_fal(servers: Any) -> bool:
+    if not isinstance(servers, dict):
+        return False
+    for name, cfg in servers.items():
+        if not isinstance(name, str):
+            continue
+        if isinstance(cfg, dict) and (cfg.get("disabled") is True or cfg.get("enabled") is False):
+            continue
+        if _is_fal_server_name(name):
+            return True
+        if isinstance(cfg, dict) and _entry_mentions_fal(cfg):
+            return True
+    return False
+
+
+def _config_has_fal_mcp(path: Path) -> bool:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+    try:
+        data = tomllib.loads(raw) if path.suffix == ".toml" else json.loads(raw)
+    except (json.JSONDecodeError, tomllib.TOMLDecodeError):
+        return False
+
+    if not isinstance(data, dict):
+        return False
+
+    for key in ("mcpServers", "mcp_servers", "servers"):
+        if _servers_dict_has_fal(data.get(key)):
+            return True
+
+    projects = data.get("projects")
+    if isinstance(projects, dict):
+        return any(
+            isinstance(project, dict) and _servers_dict_has_fal(project.get("mcpServers"))
+            for project in projects.values()
+        )
+
+    return False
+
+
+def _detect_fal_ai_mcp_source() -> str | None:
+    if os.environ.get("FAL_KEY", "").strip():
+        return "FAL_KEY"
+
+    home = Path.home()
+    for parts in _FAL_MCP_CONFIG_PATHS:
+        cfg_path = home.joinpath(*parts)
+        if _config_has_fal_mcp(cfg_path):
+            return str(cfg_path)
+    return None
+
+
 def _check_fal_ai_mcp() -> dict[str, Any]:
+    """Check whether FAL_KEY or a standard MCP config entry for fal.ai is present."""
+    source = _detect_fal_ai_mcp_source()
+    if source is not None:
+        return {
+            "status": "ok",
+            "ok": True,
+            "required": False,
+            "optional": True,
+            "available": True,
+            "message": f"fal.ai MCP is configured ({source}).",
+            "hint": None,
+        }
     return {
         "status": "optional",
         "ok": True,
         "required": False,
         "optional": True,
+        "available": False,
         "message": "Optional: fal.ai MCP is only needed for AI narration and background music.",
         "hint": "Configure the fal.ai MCP server in your coding agent to synthesise narration or music.",
     }

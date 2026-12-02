@@ -84,6 +84,15 @@ class TestPackageAndShims:
         assert "demo-builder-mcp" in captured.err.lower()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_fal_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(exist_ok=True)
+    monkeypatch.delenv("FAL_KEY", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+    return fake_home
+
+
 class TestDoctor:
     """Verify offline environment diagnostics and OS-specific install hints."""
 
@@ -115,23 +124,31 @@ class TestDoctor:
         checks = report["checks"]
         assert checks["ffmpeg"]["status"] == "ok"
         assert checks["ffmpeg"]["ok"] is True
+        assert checks["ffmpeg"]["available"] is True
         assert checks["ffmpeg"]["drawtext"] is True
         assert checks["ffmpeg"]["path"] == "/usr/local/bin/ffmpeg"
         assert "7.1" in (checks["ffmpeg"]["version"] or "")
 
         assert checks["ffprobe"]["status"] == "ok"
         assert checks["ffprobe"]["ok"] is True
+        assert checks["ffprobe"]["available"] is True
 
         assert checks["vhs"]["status"] == "ok"
         assert checks["vhs"]["ok"] is True
+        assert checks["vhs"]["available"] is True
+        assert checks["vhs"]["optional"] is True
 
         assert checks["playwright_chromium"]["status"] == "ok"
         assert checks["playwright_chromium"]["ok"] is True
+        assert checks["playwright_chromium"]["available"] is True
+        assert checks["playwright_chromium"]["optional"] is True
         assert checks["playwright_chromium"]["path"] == "/cache/chromium/chrome"
 
         assert checks["fal_ai_mcp"]["status"] == "optional"
         assert checks["fal_ai_mcp"]["ok"] is True
+        assert checks["fal_ai_mcp"]["available"] is False
         assert checks["fal_ai_mcp"]["required"] is False
+        assert checks["fal_ai_mcp"]["optional"] is True
         assert "fal.ai" in checks["fal_ai_mcp"]["message"].lower()
 
         text = doctor.format_doctor_report(report)
@@ -164,11 +181,27 @@ class TestDoctor:
         assert report["ok"] is True
         ffmpeg_check = report["checks"]["ffmpeg"]
         assert ffmpeg_check["status"] == "warn"
+        assert ffmpeg_check["ok"] is True
+        assert ffmpeg_check["available"] is True
         assert ffmpeg_check["drawtext"] is False
         assert "libfreetype" in (ffmpeg_check["hint"] or "").lower()
-        assert report["checks"]["vhs"]["status"] == "missing"
-        assert report["checks"]["playwright_chromium"]["status"] == "missing"
+
+        vhs_check = report["checks"]["vhs"]
+        assert vhs_check["status"] == "missing"
+        assert vhs_check["required"] is False
+        assert vhs_check["optional"] is True
+        assert vhs_check["available"] is False
+        assert vhs_check["ok"] is True
+
+        pw_check = report["checks"]["playwright_chromium"]
+        assert pw_check["status"] == "missing"
+        assert pw_check["required"] is False
+        assert pw_check["optional"] is True
+        assert pw_check["available"] is False
+        assert pw_check["ok"] is True
+
         assert report["checks"]["fal_ai_mcp"]["status"] == "optional"
+        assert report["checks"]["fal_ai_mcp"]["available"] is False
         assert report["checks"]["fal_ai_mcp"]["ok"] is True
 
     @pytest.mark.parametrize(
@@ -196,19 +229,143 @@ class TestDoctor:
         report = doctor.run_doctor(platform=platform)
         assert report["ok"] is False
         assert report["checks"]["ffmpeg"]["status"] == "missing"
+        assert report["checks"]["ffmpeg"]["ok"] is False
+        assert report["checks"]["ffmpeg"]["available"] is False
         assert expected_ffmpeg_hint in (report["checks"]["ffmpeg"]["hint"] or "").lower()
         assert report["checks"]["ffprobe"]["status"] == "missing"
+        assert report["checks"]["ffprobe"]["ok"] is False
+        assert report["checks"]["ffprobe"]["available"] is False
         assert report["checks"]["vhs"]["status"] == "missing"
+        assert report["checks"]["vhs"]["required"] is False
+        assert report["checks"]["vhs"]["optional"] is True
+        assert report["checks"]["vhs"]["available"] is False
+        assert report["checks"]["vhs"]["ok"] is True
         assert expected_vhs_hint in (report["checks"]["vhs"]["hint"] or "").lower()
         assert report["checks"]["playwright_chromium"]["status"] == "missing"
+        assert report["checks"]["playwright_chromium"]["required"] is False
+        assert report["checks"]["playwright_chromium"]["optional"] is True
+        assert report["checks"]["playwright_chromium"]["available"] is False
+        assert report["checks"]["playwright_chromium"]["ok"] is True
         assert "playwright" in (report["checks"]["playwright_chromium"]["hint"] or "").lower()
         # fal.ai MCP is always optional and never causes failure
         assert report["checks"]["fal_ai_mcp"]["ok"] is True
+        assert report["checks"]["fal_ai_mcp"]["available"] is False
         assert report["checks"]["fal_ai_mcp"]["status"] == "optional"
 
         text = doctor.format_doctor_report(report)
         assert expected_ffmpeg_hint in text.lower()
         assert "fal.ai" in text.lower()
+
+    def test_fal_ai_mcp_detects_fal_key_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("FAL_KEY", "fal-test-secret")
+        check = doctor._check_fal_ai_mcp()
+        assert check["status"] == "ok"
+        assert check["available"] is True
+        assert check["ok"] is True
+        assert check["required"] is False
+        assert check["optional"] is True
+        assert check["hint"] is None
+
+    def test_fal_ai_mcp_ignores_blank_fal_key_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("FAL_KEY", "   ")
+        check = doctor._check_fal_ai_mcp()
+        assert check["status"] == "optional"
+        assert check["available"] is False
+        assert check["ok"] is True
+        assert check["required"] is False
+        assert check["optional"] is True
+
+    @pytest.mark.parametrize(
+        ("rel_path", "content"),
+        [
+            (
+                ".gemini/antigravity/mcp_config.json",
+                json.dumps({"mcpServers": {"fal-ai": {"command": "npx"}}}),
+            ),
+            (".claude.json", json.dumps({"mcpServers": {"fal": {"url": "https://mcp.fal.ai"}}})),
+            (
+                ".claude.json",
+                json.dumps({"projects": {"/tmp/demo": {"mcpServers": {"fal-ai": {"command": "uvx"}}}}}),
+            ),
+            (".claude/mcp.json", json.dumps({"mcpServers": {"fal": {"command": "npx"}}})),
+            (".codex/config.toml", '[mcp_servers.fal]\ncommand = "npx"\n'),
+            (".codex/config.toml", '[mcp_servers."fal-ai"]\nurl = "https://mcp.fal.ai"\n'),
+        ],
+    )
+    def test_fal_ai_mcp_detects_standard_config_files(
+        self,
+        _isolate_fal_environment: Path,
+        rel_path: str,
+        content: str,
+    ) -> None:
+        cfg = _isolate_fal_environment / rel_path
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(content, encoding="utf-8")
+
+        check = doctor._check_fal_ai_mcp()
+        assert check["status"] == "ok"
+        assert check["available"] is True
+        assert check["ok"] is True
+        assert check["required"] is False
+        assert check["optional"] is True
+        assert check["hint"] is None
+
+    def test_fal_ai_mcp_handles_malformed_and_unreadable_configs_gracefully(
+        self,
+        _isolate_fal_environment: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        gemini_cfg = _isolate_fal_environment / ".gemini" / "antigravity" / "mcp_config.json"
+        gemini_cfg.parent.mkdir(parents=True, exist_ok=True)
+        gemini_cfg.write_text("{not-valid-json", encoding="utf-8")
+
+        claude_cfg = _isolate_fal_environment / ".claude.json"
+        claude_cfg.write_text(
+            json.dumps({"mcpServers": {"default": {"command": "npx"}, "fal": {"disabled": True}}}),
+            encoding="utf-8",
+        )
+
+        # Simulate an unreadable file (e.g. directory or permission error)
+        claude_mcp = _isolate_fal_environment / ".claude" / "mcp.json"
+        claude_mcp.parent.mkdir(parents=True, exist_ok=True)
+        claude_mcp.mkdir()
+
+        codex_cfg = _isolate_fal_environment / ".codex" / "config.toml"
+        codex_cfg.parent.mkdir(parents=True, exist_ok=True)
+        codex_cfg.write_text("not = [valid toml", encoding="utf-8")
+
+        check = doctor._check_fal_ai_mcp()
+        assert check["status"] == "optional"
+        assert check["available"] is False
+        assert check["ok"] is True
+        assert check["required"] is False
+        assert check["optional"] is True
+
+        # Invalid UTF-8 bytes are also handled gracefully
+        bad_utf8_cfg = _isolate_fal_environment / ".claude" / "mcp.json"
+        claude_mcp.rmdir()
+        bad_utf8_cfg.write_bytes(b"\xff\xfe\x00\x01")
+        check_utf8 = doctor._check_fal_ai_mcp()
+        assert check_utf8["status"] == "optional"
+        assert check_utf8["available"] is False
+        assert check_utf8["ok"] is True
+
+        # A valid later config still succeeds when earlier configs are malformed/unreadable
+        codex_cfg.write_text('[mcp_servers.fal-ai]\ncommand = "npx"\n', encoding="utf-8")
+        check_after = doctor._check_fal_ai_mcp()
+        assert check_after["status"] == "ok"
+        assert check_after["available"] is True
+        assert check_after["ok"] is True
+
+        # PermissionError on read_text is also handled gracefully
+        def raise_permission_error(self: Path, *args: Any, **kwargs: Any) -> str:
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(Path, "read_text", raise_permission_error)
+        check_perm = doctor._check_fal_ai_mcp()
+        assert check_perm["status"] == "optional"
+        assert check_perm["available"] is False
+        assert check_perm["ok"] is True
 
 
 class TestCliSubcommands:
@@ -240,7 +397,14 @@ class TestCliSubcommands:
         payload = json.loads(capsys.readouterr().out)
         assert payload["ok"] is True
         assert payload["checks"]["ffmpeg"]["drawtext"] is True
+        assert payload["checks"]["ffmpeg"]["available"] is True
+        assert payload["checks"]["vhs"]["status"] == "missing"
+        assert payload["checks"]["vhs"]["ok"] is True
+        assert payload["checks"]["vhs"]["available"] is False
+        assert payload["checks"]["vhs"]["optional"] is True
         assert payload["checks"]["fal_ai_mcp"]["status"] == "optional"
+        assert payload["checks"]["fal_ai_mcp"]["available"] is False
+        assert payload["checks"]["fal_ai_mcp"]["ok"] is True
 
         assert cli.main(["doctor"]) == 0
         human = capsys.readouterr().out
