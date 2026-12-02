@@ -4,7 +4,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "demo-builder",
+        "git+https://github.com/gofastercloud/demo-builder",
         "demo-builder-mcp"
       ]
     }

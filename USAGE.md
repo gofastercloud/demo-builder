@@ -384,7 +384,7 @@ Run via `demo-builder <command>` (or `uvx --from git+https://github.com/gofaster
   "mcpServers": {
     "demo-builder": {
       "command": "uvx",
-      "args": ["--from", "demo-builder", "demo-builder-mcp"]
+      "args": ["--from", "git+https://github.com/gofastercloud/demo-builder", "demo-builder-mcp"]
     }
   }
 }
