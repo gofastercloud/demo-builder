@@ -1,4 +1,4 @@
-// demo-builder interactive showcase — Header scroll state, runtime install switcher,
+// demo-builder site script: header scroll state, runtime install switcher,
 // demo video/fallback toggle, accessible tab groups, scroll reveals, and copy buttons.
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -16,7 +16,7 @@ syncHeaderScroll();
 const RUNTIME_COMMANDS = {
   claude: {
     cmd: 'claude plugin add https://github.com/gofastercloud/demo-builder',
-    hint: 'Installs the skill + demo-builder-mcp server into Claude Code.',
+    hint: 'Installs the skill and demo-builder-mcp server into Claude Code.',
   },
   antigravity: {
     cmd: 'git clone https://github.com/gofastercloud/demo-builder.git ~/.gemini/config/skills/demo-builder',
@@ -28,7 +28,7 @@ const RUNTIME_COMMANDS = {
   },
   cli: {
     cmd: 'uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder doctor',
-    hint: 'Runs the zero-install CLI immediately via uvx and checks local prerequisites.',
+    hint: 'Runs the CLI via uvx and checks local prerequisites.',
   },
 };
 

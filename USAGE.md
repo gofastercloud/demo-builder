@@ -1,21 +1,19 @@
-# Usage & Cookbooks
+# Usage and cookbooks
 
-Copy-pasteable recipes for `demo-builder` storyboards, audio workflows, the `demo-builder` CLI, and the `demo-builder-mcp` stdio server. For the full field-by-field specification, see [references/storyboard-schema.md](references/storyboard-schema.md).
+These recipes cover `demo-builder` storyboards, audio options, the `demo-builder` CLI, and the `demo-builder-mcp` stdio server. For the full field specification, see [references/storyboard-schema.md](references/storyboard-schema.md).
 
-First check that local tools are ready:
+Check that local tools are ready first:
 
 ```bash
 demo-builder doctor
 ```
 
----
+## Cookbook 1: Browser walkthrough with cursor, zoom, and highlight
 
-## Cookbook 1: Browser Walkthrough with Animated Cursor, Zoom & Highlight
-
-Browser mode (`"mode": "browser"`, the default) drives Playwright Chromium deterministically against a live URL, injects a smooth Bezier animated cursor with click ripples, and composites synced `zoom` and `highlight` beats inside a `ray.so`-style frame (`catppuccin` by default).
+Browser mode (`"mode": "browser"`, the default) drives Playwright Chromium against a live URL, injects a Bezier animated cursor with click ripples, and composites synced `zoom` and `highlight` beats inside a `ray.so`-style frame (`catppuccin` by default).
 
 > [!TIP]
-> Serve static HTML over a local HTTP server (for example `python3 -m http.server 8765 --directory ./dist`) instead of `file://` URLs so fonts, relative assets, and WebGL behave identically to production.
+> Serve static HTML over a local HTTP server (for example `python3 -m http.server 8765 --directory ./dist`) instead of `file://` URLs so fonts, relative assets, and WebGL behave the same way they do in production.
 
 Save as `browser-walkthrough.json`:
 
@@ -85,18 +83,16 @@ demo-builder record browser-walkthrough.json --out-dir ./out
 
 This writes `./out/browser-walkthrough.mp4`, `./out/browser-walkthrough.webm`, and `./out/browser-walkthrough.png`.
 
----
+## Cookbook 2: Terminal `vhs` recording with typing cadences
 
-## Cookbook 2: Terminal `vhs` Recording with Typing Cadences
-
-Terminal mode (`"mode": "terminal"`) compiles your storyboard into a Charmbracelet `vhs` `.tape` script — no Playwright required. Use `hide`/`show` to run off-camera setup, `wait` with a regex `pattern` instead of arbitrary sleeps, and `cadence` for realistic typing rhythm:
+Terminal mode (`"mode": "terminal"`) compiles your storyboard into a Charmbracelet `vhs` `.tape` script and does not need Playwright. Use `hide` and `show` for off-camera setup, `wait` with a regex `pattern` instead of arbitrary sleeps, and `cadence` to control typing rhythm:
 
 | Cadence | Base speed | Behaviour |
 |---|---|---|
-| `smooth` | `35ms` | Crisp uniform typing with `90ms` breath pauses after shell operators (`&&`, `\|\|`, `\|`, `;`) |
-| `brisk` | `22ms` | Fast, punchy typing for short CLI clips |
-| `human` | `45ms` | Variable per-token speed (`30–65ms`) with micro-pauses after operators and punctuation |
-| `typewriter` | `55ms` | Deliberate, slower cadence for emphasised commands |
+| `smooth` | `35ms` | Uniform typing with `90ms` pauses after shell operators (`&&`, `\|\|`, `\|`, `;`) |
+| `brisk` | `22ms` | Fast typing for short CLI clips |
+| `human` | `45ms` | Variable per-token speed (`30-65ms`) with micro-pauses after operators and punctuation |
+| `typewriter` | `55ms` | Slower cadence for emphasised commands |
 
 Save as `terminal-demo.json`:
 
@@ -145,14 +141,12 @@ demo-builder record terminal-demo.json --out-dir ./out --keep-tape
 > [!TIP]
 > Leave `frame.window_bar` at its default (`false`) when `terminal.window_bar` is `"Colorful"` so the frame does not add a second title bar.
 
----
+## Cookbook 3: Pure-`ffmpeg` title cards, `xfade`, and PiP
 
-## Cookbook 3: Pure-`ffmpeg` Title Cards & Multi-Scene `xfade` + PiP
-
-Use `"mode": "card"` for pure-`ffmpeg` intro, chapter-slate, and outro cards (no browser or `vhs` required), and use `"scenes"` to stitch cards, terminal sessions, and browser walkthroughs with `xfade` transitions (`fade`, `wipeleft`, `wiperight`, `slideleft`, `slideright`, `smoothleft`, `smoothright`, `dissolve`, `zoomin`) and rounded Picture-in-Picture (`pip`) overlays.
+Use `"mode": "card"` for pure-`ffmpeg` intro, chapter, and outro cards without a browser or `vhs`. Use `"scenes"` to stitch cards, terminal sessions, and browser walkthroughs with `xfade` transitions (`fade`, `wipeleft`, `wiperight`, `slideleft`, `slideright`, `smoothleft`, `smoothright`, `dissolve`, `zoomin`) and rounded Picture-in-Picture (`pip`) overlays.
 
 > [!NOTE]
-> Text-bearing cards (`title`, `subtitle`, `eyebrow`) require an `ffmpeg` build with `drawtext`/`libfreetype` (check with `demo-builder doctor`). Logo-only cards work without `drawtext`.
+> Cards with text (`title`, `subtitle`, `eyebrow`) require an `ffmpeg` build with `drawtext`/`libfreetype` (check with `demo-builder doctor`). Logo-only cards work without `drawtext`.
 
 Save as `launch-reel.json`:
 
@@ -234,27 +228,25 @@ Save as `launch-reel.json`:
 }
 ```
 
-Render the full multi-scene reel:
+Render the multi-scene reel:
 
 ```bash
 demo-builder record launch-reel.json --out-dir ./out
 ```
 
-When any scene uses `"mode": "card"` alongside a `frame`, `demo-builder` automatically sizes cards to the framed canvas and pre-frames live scenes so `xfade` transitions align seamlessly without double-framing.
+When a scene uses `"mode": "card"` alongside a `frame`, `demo-builder` sizes cards to the framed canvas and pre-frames live scenes so `xfade` transitions match dimensions without double-framing.
 
----
+## Cookbook 4: Silent, local audio, and optional `fal.ai` OAuth MCP
 
-## Cookbook 4: Silent vs Bring-Your-Own Audio vs Optional `fal.ai` OAuth MCP
+Audio is optional. Pick the setup that fits your environment:
 
-Audio is **100% opt-in**. Choose whichever workflow fits your environment:
-
-| Approach | Cloud / API Keys | How It Works |
+| Approach | Cloud / API keys | How it works |
 |---|---|---|
-| **Silent (default)** | None | Omit `narrate`, `narration`, and `music`. Produces crisp silent `MP4` / `WebM` / `PNG` ideal for autoplay docs loops. |
-| **Bring-Your-Own (BYO) clips** | None (fully offline) | Add `step.narrate` / `music`, run `demo-builder plan-media`, and place your own `.wav`, `.mp3`, `.m4a`, or `.ogg` files at each `target_path` in the cache. |
-| **`fal.ai` OAuth MCP** | Optional OAuth MCP (no `FAL_KEY`) | Connect the `fal.ai` OAuth MCP server in your agent client; the agent calls `plan_media`, synthesises missing entries into `target_path`, and skips cached clips on future runs. |
+| Silent (default) | None | Omit `narrate`, `narration`, and `music`. Produces silent `MP4`, `WebM`, and `PNG` assets for autoplay docs loops. |
+| Bring-your-own (BYO) clips | None (fully offline) | Add `step.narrate` or `music`, run `demo-builder plan-media`, and place your `.wav`, `.mp3`, `.m4a`, or `.ogg` files at each `target_path` in the cache. |
+| `fal.ai` OAuth MCP | Optional OAuth MCP (no `FAL_KEY`) | Connect the `fal.ai` OAuth MCP server in your agent client; the agent calls `plan_media`, synthesises missing entries into `target_path`, and skips cached clips on later runs. |
 
-Save a narrated + music-backed storyboard as `narrated-demo.json`:
+Save a narrated and music-backed storyboard as `narrated-demo.json`:
 
 ```json
 {
@@ -304,10 +296,11 @@ demo-builder plan-media narrated-demo.json --out-dir ./out
 
 This prints a JSON manifest listing each cue's SHA-256 cache key, `target_path` (under `./out/.narration-cache/` by default), and `"cached": false | true`, plus the optional `music` entry.
 
-### Step 2: Supply audio clips (BYO or `fal.ai` MCP)
+### Step 2: Supply audio clips
 
-- **BYO offline audio:** copy or record your own `.wav`, `.mp3`, `.m4a`, or `.ogg` clip to the exact `target_path` (matching the SHA-256 filename stem).
-- **Optional `fal.ai` OAuth MCP:** ask your agent to synthesise every uncached entry in `cues` (and `music` if present) and save to its `target_path`.
+For offline audio, copy or record your own `.wav`, `.mp3`, `.m4a`, or `.ogg` clip to the exact `target_path` matching the SHA-256 filename stem.
+
+If you use the optional `fal.ai` OAuth MCP server, ask your agent to synthesise every uncached entry in `cues` (and `music` if present) and save each clip to its `target_path`.
 
 ### Step 3: Render, mux, duck, and caption
 
@@ -315,7 +308,7 @@ This prints a JSON manifest listing each cue's SHA-256 cache key, `target_path` 
 demo-builder record narrated-demo.json --out-dir ./out --burn-captions
 ```
 
-When speech clips and `music` are both present, `demo-builder` probes clip durations, pads steps (`pad_steps: true`) so cues never overlap, ducks the music beneath speech via `ffmpeg`'s `sidechaincompress`, muxes audio into `MP4`/`WebM`, and writes synced `narrated-demo.vtt` and `narrated-demo.srt` sidecars (plus optional burned-in subtitles via `--burn-captions`).
+When speech clips and `music` are both present, `demo-builder` probes clip durations, pads steps (`pad_steps: true`) so cues do not overlap, ducks the music beneath speech via `ffmpeg`'s `sidechaincompress`, muxes audio into `MP4` and `WebM`, and writes synced `narrated-demo.vtt` and `narrated-demo.srt` sidecars (plus optional burned-in subtitles via `--burn-captions`).
 
 ### Embedding in HTML
 
@@ -338,11 +331,9 @@ Narrated video with WebVTT captions:
 </video>
 ```
 
----
+## `demo-builder` CLI reference
 
-## `demo-builder` CLI Reference
-
-Run via `demo-builder <command>` (or `uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder <command>`). Passing a storyboard directly (`demo-builder storyboard.json --out-dir ./out`) is supported as shorthand for `demo-builder record`.
+Run via `demo-builder <command>` (or `uvx --from git+https://github.com/gofastercloud/demo-builder demo-builder <command>`). Passing a storyboard directly (`demo-builder storyboard.json --out-dir ./out`) works as shorthand for `demo-builder record`.
 
 | Command | Usage | Description |
 |---|---|---|
@@ -350,9 +341,9 @@ Run via `demo-builder <command>` (or `uvx --from git+https://github.com/gofaster
 | `validate` | `demo-builder validate <storyboard.json>` | Validate storyboard structure, modes, scenes, `frame` presets, `xfade` transitions, `card` config, terminal cadences, and narration/music offline. |
 | `presets` | `demo-builder presets [--json]` | Print built-in `ray.so` frame presets, scene transitions, PiP corners, terminal cadences, and narration defaults. |
 | `plan-media` | `demo-builder plan-media <storyboard.json> [--out-dir DIR] [--narration-dir DIR]` | Emit the SHA-256 cached narration and background music synthesis manifest as JSON without recording. |
-| `record` | `demo-builder record <storyboard.json> --out-dir DIR [options]` | Record browser, terminal, or card scenes, composite effects/frames, mux audio, write captions, and output `.mp4`, `.webm`, and `.png`. |
+| `record` | `demo-builder record <storyboard.json> --out-dir DIR [options]` | Record browser, terminal, or card scenes, composite effects and frames, mux audio, write captions, and output `.mp4`, `.webm`, and `.png`. |
 
-### `record` Options
+### `record` options
 
 | Flag | Default | Description |
 |---|---|---|
@@ -373,11 +364,9 @@ Run via `demo-builder <command>` (or `uvx --from git+https://github.com/gofaster
 > [!NOTE]
 > The legacy script entrypoint `python3 scripts/record_demo.py <storyboard.json> --out-dir DIR` forwards directly to `demo_builder.record_demo` and accepts all `record` flags above.
 
----
+## `demo-builder-mcp` server reference
 
-## `demo-builder-mcp` Server Reference
-
-`demo-builder-mcp` is a zero-dependency Python stdlib JSON-RPC 2.0 MCP server over `stdio`, pre-configured in [`mcp_config.json`](mcp_config.json):
+`demo-builder-mcp` is a zero-dependency Python stdlib JSON-RPC 2.0 MCP server over `stdio`, configured in [`mcp_config.json`](mcp_config.json):
 
 ```json
 {
@@ -397,10 +386,10 @@ When running from a local repository checkout, use `uvx --from . demo-builder-mc
 | Tool | Inputs | Returns |
 |---|---|---|
 | `check_prerequisites` | `platform?` (`darwin`, `linux`, `windows`) | Diagnostic JSON for `ffmpeg` (`drawtext`), `ffprobe`, `vhs`, Playwright Chromium, and optional `fal.ai` MCP. |
-| `validate_storyboard` | `storyboard` (object) **or** `storyboard_path` (string) | Validation result (`valid`, `source`, `summary` or `error`) without launching recorders. |
+| `validate_storyboard` | `storyboard` (object) or `storyboard_path` (string) | Validation result (`valid`, `source`, `summary`, or `error`) without launching recorders. |
 | `list_presets` | *(none)* | Frame presets, transitions, PiP corners, typing cadences, narration defaults, and `card_defaults`. |
 | `plan_media` | `storyboard` or `storyboard_path`, `out_dir?`, `narration_dir?` | SHA-256 media synthesis manifest with `optional: true` note for BYO or `fal.ai` MCP clips. |
-| `render_demo` | `out_dir` *(required)*, `storyboard` or `storyboard_path`, `name?`, `no_webm?`, `no_frame?`, `burn_captions?`, `keep_tape?`, `include_poster_image?`, `narration_dir?`, `width?`, `height?`, `fps?`, `crf?`, `poster_time?` | Output file paths & byte sizes (`mp4`, `webm`, `poster`, `vtt`, `srt`, `tape`), `notifications/progress` updates when `progressToken` is set, and optional inline base64 poster PNG. |
+| `render_demo` | `out_dir` *(required)*, `storyboard` or `storyboard_path`, `name?`, `no_webm?`, `no_frame?`, `burn_captions?`, `keep_tape?`, `include_poster_image?`, `narration_dir?`, `width?`, `height?`, `fps?`, `crf?`, `poster_time?` | Output file paths and byte sizes (`mp4`, `webm`, `poster`, `vtt`, `srt`, `tape`), `notifications/progress` updates when `progressToken` is set, and optional inline base64 poster PNG. |
 
 ### Resources
 
@@ -414,5 +403,5 @@ When running from a local repository checkout, use `uvx --from . demo-builder-mc
 
 | Prompt | Arguments | Purpose |
 |---|---|---|
-| `writer-pass` | `brief?`, `mode?`, `duration_sec?` | Draft a story-driven storyboard JSON using the Writer persona. |
+| `writer-pass` | `brief?`, `mode?`, `duration_sec?` | Draft a storyboard JSON using the Writer persona. |
 | `editor-pass` | `storyboard?`, `brief?` | Audit and tighten a draft storyboard JSON using the Editor persona rubric. |
