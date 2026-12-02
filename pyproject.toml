@@ -1,11 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "demo-builder"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reusable Agent Skill for recording deterministic browser and terminal product demo videos with optional AI narration"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = []
+
+[project.optional-dependencies]
+browser = ["playwright>=1.40"]
+
+[project.scripts]
+demo-builder = "demo_builder.cli:main"
+demo-builder-mcp = "demo_builder.mcp_server:main"
 
 [dependency-groups]
 dev = [
@@ -13,8 +24,12 @@ dev = [
   "ruff>=0.14.0",
 ]
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/demo_builder"]
+
 [tool.uv]
 package = false
+managed = false
 
 [tool.ruff]
 line-length = 110
@@ -26,3 +41,4 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src", "."]
