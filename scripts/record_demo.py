@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,16 +28,20 @@ if TYPE_CHECKING:
 try:
     from scripts.captions import CaptionCue, write_captions
     from scripts.compositor import (
+        DEFAULT_PRESET,
         FrameConfig,
         HighlightEvent,
         PipConfig,
         TransitionSpec,
         ZoomEvent,
+        build_card_filter,
         build_frame_filter,
         build_highlight_filter,
         build_pip_filter,
         build_xfade_filter,
         build_zoom_filter,
+        compute_canvas_size,
+        resolve_card_config,
         resolve_frame_config,
     )
     from scripts.narration import (
@@ -61,16 +66,20 @@ try:
 except ModuleNotFoundError:
     from captions import CaptionCue, write_captions
     from compositor import (
+        DEFAULT_PRESET,
         FrameConfig,
         HighlightEvent,
         PipConfig,
         TransitionSpec,
         ZoomEvent,
+        build_card_filter,
         build_frame_filter,
         build_highlight_filter,
         build_pip_filter,
         build_xfade_filter,
         build_zoom_filter,
+        compute_canvas_size,
+        resolve_card_config,
         resolve_frame_config,
     )
     from narration import (
@@ -802,6 +811,118 @@ def _record_terminal(
     return raw_video
 
 
+def _resolve_card_logo_path(raw_logo: str, storyboard_dir: Path | None) -> Path:
+    """Resolve a card logo path against storyboard_dir (falling back to CWD) and verify it exists."""
+    candidate = Path(raw_logo).expanduser()
+    if candidate.is_absolute():
+        if not candidate.is_file():
+            raise FileNotFoundError(f"Card logo file not found: {candidate}")
+        return candidate.resolve()
+
+    if storyboard_dir is not None:
+        rel_to_story = storyboard_dir / candidate
+        if rel_to_story.is_file():
+            return rel_to_story.resolve()
+
+    if candidate.is_file():
+        return candidate.resolve()
+
+    expected = (storyboard_dir / candidate) if storyboard_dir is not None else candidate
+    raise FileNotFoundError(f"Card logo file not found: {expected}")
+
+
+def _record_card(
+    spec: dict[str, Any],
+    raw_dir: Path,
+    *,
+    name: str,
+    width: int,
+    height: int,
+    fps: int,
+    crf: int = 22,
+    default_preset: str = DEFAULT_PRESET,
+    storyboard_dir: Path | None = None,
+    step_clip_durations: dict[int, float] | None = None,
+    pad_steps: bool = True,
+    gap_ms: int = 250,
+    step_starts_out: dict[int, float] | None = None,
+) -> Path:
+    """Render a title, intro, chapter-slate, or outro card MP4 via ffmpeg."""
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg not found on PATH")
+
+    card = resolve_card_config(spec, default_preset=default_preset)
+    if step_starts_out is not None:
+        step_starts_out[0] = 0.0
+
+    if pad_steps and step_clip_durations and 0 in step_clip_durations:
+        extended = max(card.duration, step_clip_durations[0] + gap_ms / 1000.0)
+        if extended != card.duration:
+            card = replace(card, duration=extended)
+
+    logo_path: Path | None = None
+    if card.logo is not None:
+        logo_path = _resolve_card_logo_path(card.logo, storyboard_dir)
+
+    filter_parts = build_card_filter(
+        "v_card",
+        width,
+        height,
+        fps,
+        card,
+        logo_input_label="0:v:0" if logo_path is not None else None,
+    )
+    out_path = raw_dir / f"{name}.card.mp4"
+    cmd: list[str] = ["ffmpeg", "-y"]
+    if logo_path is not None:
+        duration_str = f"{card.duration:.6f}".rstrip("0").rstrip(".")
+        cmd += ["-loop", "1", "-t", duration_str, "-i", str(logo_path)]
+    cmd += [
+        "-filter_complex",
+        ";".join(filter_parts),
+        "-map",
+        "[v_card]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        str(crf),
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        str(fps),
+        "-an",
+        str(out_path),
+    ]
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as exc:
+        stderr_text = (
+            exc.stderr.decode("utf-8", errors="replace")
+            if isinstance(exc.stderr, bytes)
+            else str(exc.stderr or "")
+        )
+        stderr_lower = stderr_text.lower()
+        has_text = any(v and v.strip() for v in (card.title, card.subtitle, card.eyebrow))
+        if (
+            has_text
+            and "drawtext" in stderr_lower
+            and (
+                "no such filter" in stderr_lower
+                or "not found" in stderr_lower
+                or "libfreetype" in stderr_lower
+            )
+        ):
+            raise RuntimeError(
+                "ffmpeg failed because the 'drawtext' filter (libfreetype) is unavailable in this "
+                "ffmpeg build. Install an ffmpeg build with libfreetype enabled (for example on "
+                "macOS: `brew install ffmpeg-full`), or use a logo-only card."
+            ) from exc
+        raise
+    return out_path
+
+
 _INHERITABLE_SCENE_KEYS: tuple[str, ...] = (
     "mode",
     "cursor",
@@ -896,7 +1017,7 @@ def _extract_all_multi_scene_cues(
 ) -> tuple[list[list[NarrationCue]], list[NarrationCue]]:
     """Extract per-scene cues and top-level global explicit cues for a multi-scene storyboard."""
     per_scene_cues = [extract_cues(s_spec) for s_spec in scene_specs]
-    global_spec = {**spec, "steps": []}
+    global_spec = {**spec, "steps": [], "narrate": None}
     global_cues = extract_cues(global_spec)
     return per_scene_cues, global_cues
 
@@ -967,8 +1088,9 @@ def _composite_scene_video(
     highlight_events: list[HighlightEvent],
     pip_video: Path | None,
     pip_config: PipConfig | None,
+    frame_config: FrameConfig | None = None,
 ) -> Path:
-    """Composite per-scene highlight, zoom, and optional PiP overlay into a temporary MP4."""
+    """Composite per-scene highlight, zoom, optional PiP overlay, and optional frame into a temporary MP4."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg not found on PATH")
 
@@ -977,20 +1099,30 @@ def _composite_scene_video(
         cmd += ["-i", str(pip_video)]
 
     has_pip = pip_video is not None and pip_config is not None
+    has_frame = frame_config is not None and frame_config.enabled
+    stages: list[str] = []
+    if highlight_events:
+        stages.append("highlight")
+    if zoom_events:
+        stages.append("zoom")
+    if has_pip:
+        stages.append("pip")
+    if has_frame:
+        stages.append("frame")
+
     parts: list[str] = []
     cur = "0:v:0"
-
-    if highlight_events:
-        out_lbl = "v_hl" if (zoom_events or has_pip) else "v_scene"
-        parts.extend(build_highlight_filter(cur, out_lbl, width, height, highlight_events))
+    for idx, stage in enumerate(stages):
+        out_lbl = "v_scene" if idx == len(stages) - 1 else f"v_{stage}"
+        if stage == "highlight":
+            parts.extend(build_highlight_filter(cur, out_lbl, width, height, highlight_events))
+        elif stage == "zoom":
+            parts.extend(build_zoom_filter(cur, out_lbl, width, height, zoom_events))
+        elif stage == "pip" and pip_config is not None:
+            parts.extend(build_pip_filter(cur, "1:v:0", out_lbl, width, height, pip_config))
+        elif stage == "frame" and frame_config is not None:
+            parts.extend(build_frame_filter(cur, out_lbl, width, height, fps, frame_config))
         cur = out_lbl
-    if zoom_events:
-        out_lbl = "v_zoom" if has_pip else "v_scene"
-        parts.extend(build_zoom_filter(cur, out_lbl, width, height, zoom_events))
-        cur = out_lbl
-    if has_pip and pip_config is not None:
-        parts.extend(build_pip_filter(cur, "1:v:0", "v_scene", width, height, pip_config))
-        cur = "v_scene"
 
     cmd += [
         "-filter_complex",
@@ -1080,6 +1212,9 @@ def _record_single_unit(
     cli_fps: int | None,
     headed: bool,
     keep_tape: bool,
+    crf: int = 22,
+    default_preset: str = DEFAULT_PRESET,
+    storyboard_dir: Path | None = None,
     step_clip_durations: dict[int, float] | None = None,
     pad_steps: bool = True,
     gap_ms: int = 250,
@@ -1088,8 +1223,24 @@ def _record_single_unit(
     highlight_events_out: list[HighlightEvent] | None = None,
 ) -> Path:
     mode = unit_spec.get("mode", "browser")
-    if mode not in ("browser", "terminal"):
+    if mode not in ("browser", "terminal", "card"):
         raise ValueError(f"Unknown storyboard mode: {mode!r}")
+    if mode == "card":
+        return _record_card(
+            unit_spec,
+            raw_dir,
+            name=unit_name,
+            width=width,
+            height=height,
+            fps=fps,
+            crf=crf,
+            default_preset=default_preset,
+            storyboard_dir=storyboard_dir,
+            step_clip_durations=step_clip_durations,
+            pad_steps=pad_steps,
+            gap_ms=gap_ms,
+            step_starts_out=step_starts_out,
+        )
     if mode == "browser":
         return _record_browser(
             unit_spec,
@@ -1196,19 +1347,20 @@ def main(argv: list[str] | None = None) -> int:
         scene_specs = [_build_scene_spec(spec, s, i) for i, s in enumerate(raw_scenes)]
         for idx, s_spec in enumerate(scene_specs):
             s_mode = s_spec.get("mode", "browser")
-            if s_mode not in ("browser", "terminal"):
+            if s_mode not in ("browser", "terminal", "card"):
                 raise ValueError(f"Unknown storyboard mode: {s_mode!r}")
-            if not (s_spec.get("steps") or []):
+            if s_mode != "card" and not (s_spec.get("steps") or []):
                 print(f"error: scene {idx} has no steps", file=sys.stderr)
                 return 1
         per_scene_cues, global_cues = _extract_all_multi_scene_cues(spec, scene_specs)
         all_cues: list[NarrationCue] = [c for grp in per_scene_cues for c in grp] + global_cues
+        mode = "multi"
     else:
         mode = spec.get("mode", "browser")
-        if mode not in ("browser", "terminal"):
+        if mode not in ("browser", "terminal", "card"):
             raise ValueError(f"Unknown storyboard mode: {mode!r}")
         steps = spec.get("steps") or []
-        if not steps:
+        if mode != "card" and not steps:
             print("error: storyboard has no steps", file=sys.stderr)
             return 1
         scene_specs = []
@@ -1261,17 +1413,32 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(prefix="product-demo-") as tmp:
         raw_dir = Path(tmp)
+        storyboard_dir = args.storyboard.parent
         combined_audio_tracks: list[dict[str, Any]] = list(spec.get("audio_tracks") or [])
         burn_captions_path: Path | None = None
         final_timed_cues: list[TimedNarrationCue] = []
         transcode_zoom_events: list[ZoomEvent] | None = None
         transcode_highlight_events: list[HighlightEvent] | None = None
+        transcode_frame_config: FrameConfig = frame_config
+        transcode_width = width
+        transcode_height = height
 
         if is_multi_scene:
+            has_card_scenes = any(s.get("mode", "browser") == "card" for s in scene_specs)
+            pre_frame_live_scenes = has_card_scenes and frame_config.enabled
+            canvas_w, canvas_h = (
+                compute_canvas_size(width, height, frame_config) if pre_frame_live_scenes else (width, height)
+            )
+            if pre_frame_live_scenes:
+                transcode_frame_config = FrameConfig(preset="none", enabled=False)
+                transcode_width = canvas_w
+                transcode_height = canvas_h
+
             scene_videos: list[Path] = []
             scene_local_timelines: list[list[TimedNarrationCue]] = []
 
             for idx, s_spec in enumerate(scene_specs):
+                s_mode = s_spec.get("mode", "browser")
                 s_cues = per_scene_cues[idx]
                 s_pad_steps, s_gap_ms, _ = get_narration_options(s_spec)
                 s_resolved = (
@@ -1286,19 +1453,23 @@ def main(argv: list[str] | None = None) -> int:
                 s_step_starts: dict[int, float] = {}
                 s_zooms: list[ZoomEvent] = []
                 s_highlights: list[HighlightEvent] = []
+                unit_w, unit_h = (canvas_w, canvas_h) if s_mode == "card" else (width, height)
                 s_raw = _record_single_unit(
                     s_spec,
                     raw_dir,
                     unit_name=f"{name}_scene_{idx}",
                     out_dir=args.out_dir,
-                    width=width,
-                    height=height,
+                    width=unit_w,
+                    height=unit_h,
                     fps=fps,
                     cli_width=args.width,
                     cli_height=args.height,
                     cli_fps=args.fps,
                     headed=args.headed,
                     keep_tape=args.keep_tape,
+                    crf=args.crf,
+                    default_preset=frame_config.preset,
+                    storyboard_dir=storyboard_dir,
                     step_clip_durations=s_clip_durations or None,
                     pad_steps=s_pad_steps,
                     gap_ms=s_gap_ms,
@@ -1331,20 +1502,25 @@ def main(argv: list[str] | None = None) -> int:
                         cli_fps=pip_fps,
                         headed=args.headed,
                         keep_tape=False,
+                        crf=args.crf,
+                        default_preset=frame_config.preset,
+                        storyboard_dir=storyboard_dir,
                     )
 
-                if s_zooms or s_highlights or pip_video is not None:
+                apply_scene_frame = pre_frame_live_scenes and s_mode != "card"
+                if s_zooms or s_highlights or pip_video is not None or apply_scene_frame:
                     scene_vid = _composite_scene_video(
                         s_raw,
                         raw_dir / f"scene_{idx}.mp4",
-                        width=width,
-                        height=height,
+                        width=unit_w,
+                        height=unit_h,
                         fps=fps,
                         crf=args.crf,
                         zoom_events=s_zooms,
                         highlight_events=s_highlights,
                         pip_video=pip_video,
                         pip_config=pip_config,
+                        frame_config=frame_config if apply_scene_frame else None,
                     )
                 else:
                     scene_vid = s_raw
@@ -1365,8 +1541,8 @@ def main(argv: list[str] | None = None) -> int:
                     scene_durations,
                     transitions,
                     raw_dir / f"{name}.merged.mp4",
-                    width=width,
-                    height=height,
+                    width=canvas_w,
+                    height=canvas_h,
                     fps=fps,
                     crf=args.crf,
                 )
@@ -1399,6 +1575,8 @@ def main(argv: list[str] | None = None) -> int:
             shifted.sort(key=lambda pair: (pair[1].start, pair[0]))
             final_timed_cues = [item for _, item in shifted]
         else:
+            if mode == "card":
+                transcode_frame_config = FrameConfig(preset="none", enabled=False)
             resolved_cues = (
                 resolve_narration_clips(all_cues, narration_dir, probe_duration=_probe_duration)
                 if all_cues
@@ -1423,6 +1601,9 @@ def main(argv: list[str] | None = None) -> int:
                 cli_fps=args.fps,
                 headed=args.headed,
                 keep_tape=args.keep_tape,
+                crf=args.crf,
+                default_preset=frame_config.preset,
+                storyboard_dir=storyboard_dir,
                 step_clip_durations=step_clip_durations or None,
                 pad_steps=pad_steps,
                 gap_ms=gap_ms,
@@ -1468,9 +1649,9 @@ def main(argv: list[str] | None = None) -> int:
             audio_tracks=combined_audio_tracks or None,
             burn_captions_path=burn_captions_path,
             music_track=music_track,
-            width=width,
-            height=height,
-            frame_config=frame_config,
+            width=transcode_width,
+            height=transcode_height,
+            frame_config=transcode_frame_config,
             zoom_events=transcode_zoom_events,
             highlight_events=transcode_highlight_events,
         )
