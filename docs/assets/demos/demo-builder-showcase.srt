@@ -1,0 +1,14 @@
+1
+00:00:00,000 --> 00:00:05,750
+Meet demo-builder: studio-grade product demos
+straight from JSON storyboards.
+
+2
+00:00:05,933 --> 00:00:12,258
+Inspect presets, check prerequisites, and record
+terminal or browser scenes deterministically.
+
+3
+00:00:17,868 --> 00:00:23,293
+Composite framed browser walkthroughs, terminal
+PiP, and synced captions locally.
