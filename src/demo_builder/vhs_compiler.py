@@ -272,13 +272,30 @@ def _estimate_step_duration_ms(
 
 
 def _get_setting(spec: dict[str, Any], key: str, default: Any = None) -> Any:
-    """Resolve a terminal setting from spec['terminal'] first, falling back to top-level spec."""
+    """Resolve a terminal setting from spec['terminal'] first, falling back to top-level spec.
+
+    Explicit ``None`` values are preserved so callers can distinguish an omitted key from an
+    explicit ``null`` (such as ``window_bar: null``).
+    """
     term = spec.get("terminal")
-    if isinstance(term, dict) and key in term and term[key] is not None:
+    if isinstance(term, dict) and key in term:
         return term[key]
-    if key in spec and spec[key] is not None:
+    if key in spec:
         return spec[key]
     return default
+
+
+def _get_int_setting(
+    spec: dict[str, Any],
+    key: str,
+    default: int,
+    override: int | None = None,
+) -> int:
+    """Resolve an integer terminal setting, falling back to ``default`` when ``None``."""
+    if override is not None:
+        return int(override)
+    value = _get_setting(spec, key, default)
+    return int(default if value is None else value)
 
 
 def _normalise_key(raw_key: str) -> str:
@@ -398,13 +415,15 @@ def compile_tape_with_timings(
     is provided and ``pad_steps`` is true, emits ``Sleep`` padding so each narrated step stays on
     screen for at least ``clip_duration + gap_ms``.
     """
-    resolved_width = int(width if width is not None else _get_setting(spec, "width", DEFAULT_WIDTH))
-    resolved_height = int(height if height is not None else _get_setting(spec, "height", DEFAULT_HEIGHT))
-    resolved_fps = int(fps if fps is not None else _get_setting(spec, "fps", DEFAULT_FPS))
+    resolved_width = _get_int_setting(spec, "width", DEFAULT_WIDTH, width)
+    resolved_height = _get_int_setting(spec, "height", DEFAULT_HEIGHT, height)
+    resolved_fps = _get_int_setting(spec, "fps", DEFAULT_FPS, fps)
     theme = _get_setting(spec, "theme", DEFAULT_THEME)
+    if theme is None:
+        theme = DEFAULT_THEME
     font_family = _get_setting(spec, "font_family")
-    font_size = int(_get_setting(spec, "font_size", DEFAULT_FONT_SIZE))
-    padding = int(_get_setting(spec, "padding", DEFAULT_PADDING))
+    font_size = _get_int_setting(spec, "font_size", DEFAULT_FONT_SIZE)
+    padding = _get_int_setting(spec, "padding", DEFAULT_PADDING)
     window_bar = _get_setting(spec, "window_bar", DEFAULT_WINDOW_BAR)
     terminal_cadence = _normalise_cadence(_get_setting(spec, "cadence"))
     raw_typing_speed = _get_setting(spec, "typing_speed")
