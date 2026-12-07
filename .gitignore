@@ -2,7 +2,6 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
-.agency/
 .DS_Store
 dist/
 *.mp4
@@ -10,4 +9,3 @@ dist/
 !docs/assets/demos/*.mp4
 !docs/assets/demos/*.webm
 .worktrees/
-.ws/
